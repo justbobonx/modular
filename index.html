@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<!--
+    A modular synth.  The design philosophy is for all module to module connections to be handled with audio node connects.
+-->
+<html lang="en" data-module-index="0">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MoD–U–LaR</title>
+  <link rel="stylesheet" href="Modular.css">
+</head>
+<body>
+  <div class="header-container">
+    <h1>
+    <div class="title-part" id="mod-part">MoD</div>–<div class="title-part" id="u-part">U</div>–<div class="title-part" id="lar-part">LaR</div>–
+    </h1>
+    <div class="work-controls">
+      <input type="text" id="workNameInput" placeholder="Work name">
+      <select id="workSelect"></select>
+      <button id="newWorkButton">New</button>
+      <button id="deleteWorkButton">Delete</button>
+      <select id="fileSelect">
+        <option value="file">File</option>
+        <option value="import">Import from File</option>
+        <option value="save">Save to File</option>
+        <option value="saveAll">Save ALL to File</option>
+      </select>
+    </div>    
+  </div>
+  <div class="controls-container">    
+    <button id="spreadOutButton" class="spreadOut"><i class="material-icons">arrow_back</i><i class="material-icons">arrow_forward</i></button>
+    <button id="gatherInButton" class="gatherIn"><i class="material-icons">arrow_forward</i><i class="material-icons">arrow_back</i></button>
+    <button id="pullConsButton" class="pullcons"><i class="material-icons">link</i></button>
+    <button id="sortFlowButton" class="sortFlow"><i class="material-icons">sort</i></button>
+    <button id="minAllButton" class="minimize minAll"><i class="material-icons">keyboard_arrow_down</i> All</button>    
+    <button id="startButton" class="stop">WebAudio Off</button>    
+  </div>
+  <div class="grid-container" id="gridContainer">
+    <div id="modules"></div>
+    <svg id="connectionLines"></svg>
+  </div>
+  <div class="add-module-container" id="addModuleContainer"></div>
+  
+  <script src="Modular-ExportSound.js"></script>
+  <script src="Modular.js"></script>  
+</body>
+</html>

@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ADSR Envelope Test</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      background-color: #1a1a1a;
+      color: #e0e0e0;
+    }
+    .controls {
+      margin: 10px 0;
+    }
+    label {
+      margin-right: 10px;
+      color: #e0e0e0;
+    }
+    button {
+      padding: 10px 20px;
+      font-size: 16px;
+      cursor: pointer;
+      background-color: #333;
+      color: #e0e0e0;
+      border: 1px solid #555;
+      border-radius: 5px;
+      margin: 5px;
+    }
+    button:hover {
+      background-color: #444;
+    }
+    input[type="range"] {
+      accent-color: #4caf50;
+    }
+    canvas {
+      background-color: #000;
+      border: 1px solid #333;
+      margin: 10px 0;
+    }
+    .oscilloscope-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .oscilloscope-label {
+      font-size: 14px;
+      color: #e0e0e0;
+      margin-bottom: 5px;
+    }
+    .mmc-info {
+      font-size: 12px;
+      color: #888;
+      margin-top: 5px;
+    }
+  </style>
+</head>
+<body>
+  <h1>ADSR Envelope Test</h1>
+  <button id="oscillatorButton">Toggle Oscillator (Off)</button>
+  <button id="gateOnButton">Gate On/Off</button>
+  <div class="controls">
+    <label for="attack">Attack (0-1s):</label>
+    <input type="range" id="attack" min="0" max="1" step="0.01" value="0">
+    <span id="attackValue">0.0</span>
+  </div>
+  <div class="controls">
+    <label for="decay">Decay (0-1s):</label>
+    <input type="range" id="decay" min="0" max="1" step="0.01" value="0.2">
+    <span id="decayValue">0.2</span>
+  </div>
+  <div class="controls">
+    <label for="sustain">Sustain (0-1):</label>
+    <input type="range" id="sustain" min="0" max="1" step="0.01" value="0.7">
+    <span id="sustainValue">0.7</span>
+  </div>
+  <div class="controls">
+    <label for="release">Release (0-2s):</label>
+    <input type="range" id="release" min="0" max="2" step="0.01" value="0.3">
+    <span id="releaseValue">0.3</span>
+  </div>
+  <div class="controls">
+    <label for="gain">Gain (0-1):</label>
+    <input type="range" id="gain" min="0" max="1" step="0.01" value="0.2">
+    <span id="gainValue">0.2</span>
+  </div>
+  <div class="oscilloscope-container">
+    <div class="oscilloscope-label">Audio Output</div>
+    <canvas id="oscilloscope-audio" width="600" height="200"></canvas>
+    <div id="mmcInfo-audio" class="mmc-info"></div>
+  </div>
+  <div class="oscilloscope-container">
+    <div class="oscilloscope-label">ADSR Envelope</div>
+    <canvas id="oscilloscope-envelope" width="600" height="200"></canvas>
+    <div id="mmcInfo-envelope" class="mmc-info"></div>
+  </div>
+
+  <script>
+    let audioCtx;
+    let adsrNode;
+    let oscillator;
+    let gateGain;
+    let masterGain;
+    let triggerSource;
+    let isOscillatorOn = false;
+
+    class ADSRNode extends AudioWorkletNode {
+      constructor(context) {
+        super(context, 'adsr', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+          parameterData: {
+            attack: 0.1,
+            decay: 0.2,
+            sustain: 0.7,
+            release: 0.3
+          }
+        });
+      }
+    }
+
+    async function initializeAudioContext() {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      await audioCtx.audioWorklet.addModule('Modular-AdsrNode.js');
+      setupAudioGraph();
+      setupOscilloscope({
+        canvasId: 'oscilloscope-audio',
+        mmcInfoId: 'mmcInfo-audio',
+        sourceNode: masterGain,
+        label: 'Audio Output'
+      });
+      setupOscilloscope({
+        canvasId: 'oscilloscope-envelope',
+        mmcInfoId: 'mmcInfo-envelope',
+        sourceNode: adsrNode,
+        label: 'ADSR Envelope'
+      });
+    }
+
+    function setupAudioGraph() {
+      adsrNode = new ADSRNode(audioCtx);
+      oscillator = audioCtx.createOscillator();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = 440;
+
+      gateGain = audioCtx.createGain();
+      gateGain.gain.setValueAtTime(0, audioCtx.currentTime);
+
+      masterGain = audioCtx.createGain();
+      masterGain.gain.setValueAtTime(0, audioCtx.currentTime);
+
+      triggerSource = audioCtx.createConstantSource();
+      triggerSource.offset.setValueAtTime(0, audioCtx.currentTime);
+      triggerSource.start();
+      <!-- triggerSource = audioCtx.createOscillator(); -->
+      <!-- triggerSource.type = 'sine'; -->
+      <!-- triggerSource.frequency.value = 2;       -->
+      <!-- triggerSource.start(); -->
+      
+      oscillator.connect(gateGain);
+      gateGain.connect(masterGain);
+      masterGain.connect(audioCtx.destination);
+
+      triggerSource.connect(adsrNode);
+      adsrNode.connect(gateGain.gain);
+      
+      ['attack', 'decay', 'sustain', 'release', 'gain'].forEach(param => {
+        const slider = document.getElementById(param);
+        const value = parseFloat(slider.value);
+        updateParameter(param, value);
+      });
+
+      oscillator.start();
+    }
+
+    function setupOscilloscope({ canvasId, mmcInfoId, sourceNode, label }) {
+      const canvas = document.getElementById(canvasId);
+      const ctx = canvas.getContext('2d');
+      const mmcInfo = document.getElementById(mmcInfoId);
+
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 2048;
+      sourceNode.connect(analyser);
+
+      const bufferLength = analyser.fftSize;
+      const dataArray = new Float32Array(bufferLength);
+      const ypad = 3;
+      const width = canvas.width;
+      const height = canvas.height - ypad * 2;
+
+      const draw = () => {
+        requestAnimationFrame(draw);
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, width, height + ypad * 2);
+
+        ctx.strokeStyle = '#333333';
+        ctx.beginPath();
+        for (let x = 0; x <= width; x += width / 5) {
+          ctx.moveTo(x, ypad);
+          ctx.lineTo(x, height + ypad);
+        }
+        for (let y = ypad; y <= height; y += height / 4) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(width, y);
+        }
+        ctx.stroke();
+
+        analyser.getFloatTimeDomainData(dataArray);
+        let minValue = Infinity;
+        let maxValue = -Infinity;
+
+        ctx.strokeStyle = '#4caf50';
+        ctx.beginPath();
+        for (let i = 0; i < bufferLength; i++) {
+          const v = dataArray[i];
+          const x = (i / bufferLength) * width;
+          const y = ypad + ((1 - v) / 2) * height;
+          if (i === 0) {
+            ctx.moveTo(x, y);
+          } else {
+            ctx.lineTo(x, y);
+          }
+          minValue = Math.min(minValue, v);
+          maxValue = Math.max(maxValue, v);
+        }
+        ctx.stroke();
+
+        mmcInfo.innerHTML = `${minValue.toFixed(2)}/${maxValue.toFixed(2)}/${dataArray[bufferLength - 1].toFixed(2)}`;
+      };
+      draw();
+    }
+
+    function toggleOscillator() {
+      if (!masterGain) return;
+      const now = audioCtx.currentTime;
+      isOscillatorOn = !isOscillatorOn;
+      const gainValue = isOscillatorOn ? parseFloat(document.getElementById('gain').value) : 0;
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setValueAtTime(gainValue, now);
+      document.getElementById('oscillatorButton').textContent = `Toggle Oscillator (${isOscillatorOn ? 'On' : 'Off'})`;
+    }
+
+    function gateOn() {
+      if (!triggerSource) return;
+      triggerSource.offset.setValueAtTime(1, audioCtx.currentTime);
+    }
+
+    function gateOff() {
+      if (!triggerSource) return;
+      triggerSource.offset.setValueAtTime(0, audioCtx.currentTime);
+    }
+
+    function updateParameter(paramName, value) {
+      if (adsrNode && paramName !== 'gain') {
+        adsrNode.parameters.get(paramName).setValueAtTime(value, audioCtx.currentTime);
+      } else if (masterGain && paramName === 'gain') {
+        if (isOscillatorOn) {
+          masterGain.gain.setValueAtTime(value, audioCtx.currentTime);
+        }
+      }
+      document.getElementById(`${paramName}Value`).textContent = value;
+    }
+
+    const oscillatorButton = document.getElementById('oscillatorButton');
+    oscillatorButton.addEventListener('click', () => {
+      if (!audioCtx) {
+        initializeAudioContext().then(() => toggleOscillator());
+      } else {
+        toggleOscillator();
+      }
+    });
+
+    const gateOnButton = document.getElementById('gateOnButton');
+    gateOnButton.addEventListener('mousedown', () => {
+      if (!audioCtx) {
+        initializeAudioContext().then(() => gateOn());
+      } else {
+        gateOn();
+      }
+    });
+
+    gateOnButton.addEventListener('mouseup', () => {
+      if (!audioCtx) {
+        initializeAudioContext().then(() => gateOff());
+      } else {
+        gateOff();
+      }
+    });
+
+    ['attack', 'decay', 'sustain', 'release', 'gain'].forEach(param => {
+      const slider = document.getElementById(param);
+      slider.addEventListener('input', () => {
+        updateParameter(param, parseFloat(slider.value));
+      });
+    });
+  </script>
+</body>
+</html>

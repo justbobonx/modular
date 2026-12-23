@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Distortion Module</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      padding: 20px;
+      background-color: #1e1e1e;
+      color: #e0e0e0;
+    }
+    .module {
+      border: 1px solid #444;
+      padding: 20px;
+      max-width: 400px;
+      background-color: #2a2a2a;
+      border-radius: 8px;
+    }
+    label {
+      display: block;
+      margin: 10px 0 5px;
+      color: #b0b0b0;
+    }
+    input, select {
+      width: 100%;
+      background-color: #333;
+      color: #e0e0e0;
+      border: 1px solid #555;
+      border-radius: 4px;
+      padding: 5px;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      background: #888;
+    }
+    select {
+      padding: 5px;
+    }
+    button {
+      background-color: #555;
+      color: #e0e0e0;
+      border: none;
+      padding: 10px;
+      border-radius: 4px;
+      cursor: pointer;
+      width: 100%;
+      margin-top: 10px;
+    }
+    button:hover {
+      background-color: #666;
+    }
+  </style>
+</head>
+<body>
+  <div class="module">
+    <h2>Distortion Module</h2>
+    <label>Curve Type:
+      <select id="curveType">
+        <option value="clip">Clip</option>
+        <option value="fuzz">Fuzz</option>
+        <option value="fold">Wave Folding</option>
+        <option value="overdrive">Overdrive</option>
+        <option value="overdrive2">Overdrive2</option>
+        <option value="bitcrusher">Bitcrusher</option>
+      </select>
+    </label>
+    <label>Mix: <input type="range" id="mix" min="0" max="100" value="80"></label>
+    <label>Drive: <input type="range" id="drive" min="0" max="50" step="0.1" value="80"></label>
+    <label>Oversampling:
+      <select id="oversampling">
+        <option value="none">None</option>
+        <option value="2x">2x</option>
+        <option value="4x">4x</option>
+      </select>
+    </label>
+    <button onclick="playSound()">Play Note</button>
+    <label>Gain: <input type="range" id="gain" min="0" max="1" step="0.01" value="0.3"></label>
+    <label>Frequency: <input type="range" id="frequency" min="20" max="1000" step="1" value="100"></label>
+  </div>
+
+  <script>
+    const audioCtx = new AudioContext();
+    let currentOscillator = null;
+
+    // Distortion module nodes
+    const waveShaper = audioCtx.createWaveShaper();
+    const outputGain = audioCtx.createGain();
+
+    // Connect nodes
+    waveShaper.connect(outputGain);
+    outputGain.connect(audioCtx.destination);
+
+    // Clamp function
+    function clamp(value, min, max) {
+      return Math.max(min, Math.min(max, value));
+    }
+
+    // Curve generation
+    function makeDistortionCurve({ type = 'clip', mix = 50, drive = 10, samples = 256 }) {
+      const curve = new Float32Array(samples);
+      const normalizedMix = mix / 100;
+
+      for (let i = 0; i < samples; i++) {
+        const x = (i * 2) / samples - 1;
+        let y;
+
+        let yTransform;
+        switch (type) {
+          case 'clip':
+            yTransform = Math.tanh(x * (1 + normalizedMix * 20 * drive));
+            break;
+          case 'fuzz':
+            if (normalizedMix === 0) {
+              yTransform = 0;
+            } else {
+              const effectiveDrive = drive + 0.1;
+              const scale = 1 - Math.exp(-normalizedMix * effectiveDrive);
+              yTransform = Math.sign(x) * (1 - Math.exp(-Math.abs(x) * (normalizedMix * effectiveDrive))) / scale;
+            }
+            break;
+          case 'fold':
+            yTransform = Math.sin(x * (1 + normalizedMix * drive));
+            break;
+          case 'overdrive':
+            const driveFactor = 1 + normalizedMix * drive * 3;
+            const bias = 0.3 * normalizedMix;
+            const input = x + bias * Math.sign(x) * x * x;
+            yTransform = (input - 0.1 * input * input * input) * driveFactor;
+            yTransform = clamp(yTransform, -1, 1);
+            break;
+          case 'bitcrusher':
+            const bitDepth = Math.max(2, Math.floor(16 - normalizedMix * drive * 0.3));
+            const step = 2 / (Math.pow(2, bitDepth) - 1);
+            yTransform = Math.round(x / step) * step;
+            yTransform = clamp(yTransform, -1, 1);
+            break;
+          case 'overdrive2':
+            yTransform = Math.tanh(drive * x) * (1 + 0.5 * Math.abs(x)) - 0.3 * Math.sin(Math.PI * x);
+            break;
+          default:
+            yTransform = x;
+        }
+        y = (1 - normalizedMix) * x + normalizedMix * clamp(yTransform, -1, 1);
+        curve[i] = y;
+      }
+      return curve;
+    }
+
+    // Update distortion parameters
+    function updateDistortion() {
+      const type = document.getElementById('curveType').value;
+      const mix = parseFloat(document.getElementById('mix').value);
+      const drive = parseFloat(document.getElementById('drive').value);
+      const gain = parseFloat(document.getElementById('gain').value);
+      const oversampling = document.getElementById('oversampling').value;
+
+      waveShaper.curve = makeDistortionCurve({ type, mix, drive });
+      waveShaper.oversample = oversampling;
+      outputGain.gain.setValueAtTime(gain, audioCtx.currentTime);
+    }
+
+    // Event listeners
+    ['curveType', 'mix', 'drive', 'gain', 'oversampling', 'frequency'].forEach(id => {
+      document.getElementById(id).addEventListener('input', updateDistortion);
+    });
+
+    // Initialize
+    updateDistortion();
+
+    // Play bass drum
+    function playSound() {
+      // Stop any currently playing sound
+      if (currentOscillator) {
+        currentOscillator.stop();
+        currentOscillator.disconnect();
+        currentOscillator = null;
+      }
+
+      const oscillator = audioCtx.createOscillator();
+      oscillator.type = 'sine';
+      const frequency = parseFloat(document.getElementById('frequency').value);
+      oscillator.frequency.setValueAtTime(frequency, audioCtx.currentTime);
+
+      oscillator.connect(waveShaper);
+
+      oscillator.start();
+      oscillator.frequency.exponentialRampToValueAtTime(frequency / 2, audioCtx.currentTime + 0.1);
+      outputGain.gain.setValueAtTime(0.5, audioCtx.currentTime);
+      outputGain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+      oscillator.stop(audioCtx.currentTime + 0.2);
+
+      currentOscillator = oscillator;
+    }
+  </script>
+</body>
+</html>

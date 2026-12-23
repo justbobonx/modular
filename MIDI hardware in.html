@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MIDI Keyboard with Web Audio</title>
+  <style>
+    body {
+      background-color: #1a1a1a;
+      color: #e0e0e0;
+      font-family: Arial, sans-serif;
+      margin: 20px;
+    }
+    button {
+      background-color: #333;
+      color: #e0e0e0;
+      border: 1px solid #555;
+      padding: 10px 20px;
+      cursor: pointer;
+    }
+    button:hover {
+      background-color: #444;
+    }
+    input[type="range"] {
+      accent-color: #33ff33;
+    }
+    div {
+      margin: 10px 0;
+    }
+    label {
+      margin-right: 10px;
+    }
+    select {
+      background-color: #333;
+      color: #e0e0e0;
+      border: 1px solid #555;
+      padding: 5px;
+    }
+  </style>
+</head>
+<body>
+  <h1>MIDI Keyboard Oscillator</h1>
+  <p>Click the button below, then connect a MIDI keyboard and play notes. Check console for MIDI messages.</p>
+  <button id="startButton">Start Audio and MIDI</button>
+  <div id="status">Waiting to start...</div>
+  <div>
+    <label for="waveType">Wave Type: </label>
+    <select id="waveType">
+      <option value="sine">Sine</option>
+      <option value="square" selected>Square</option>
+      <option value="sawtooth">Sawtooth</option>
+      <option value="triangle">Triangle</option>
+    </select>
+  </div>
+  <div>
+    <label for="oscillatorCount">Oscillator Count (1-7): </label>
+    <input type="range" id="oscillatorCount" min="1" max="7" step="1" value="1">
+    <span id="oscillatorCountValue">1</span>
+  </div>
+  <div>
+    <label for="spreadSlider">Spread (0 to 100 cents): </label>
+    <input type="range" id="spreadSlider" min="0" max="100" step="1" value="0">
+    <span id="spreadValue">0</span>
+  </div>
+  <div>
+    <label for="glideSlider">Glide Time (0 to 0.5s): </label>
+    <input type="range" id="glideSlider" min="0" max="0.5" step="0.01" value="0.02">
+    <span id="glideValue">0.02s</span>
+  </div>
+  <div>
+    <label for="releaseSlider">Release Time (0 to 5s): </label>
+    <input type="range" id="releaseSlider" min="0" max="5" step="0.01" value="0.01">
+    <span id="releaseValue">0.01s</span>
+  </div>
+  <div>
+    <label for="filterType">Filter Type: </label>
+    <select id="filterType">
+      <option value="lowpass" selected>Lowpass</option>
+      <option value="highpass">Highpass</option>
+      <option value="bandpass">Bandpass</option>
+    </select>
+  </div>
+  <div>
+    <label for="cutoffSlider">Filter Cutoff (20 to 20000 Hz): </label>
+    <input type="range" id="cutoffSlider" min="20" max="20000" step="1" value="20000">
+    <span id="cutoffValue">20000</span>
+  </div>
+  <div>
+    <label for="qSlider">Filter Q (0.1 to 20): </label>
+    <input type="range" id="qSlider" min="0.1" max="20" step="0.1" value="1">
+    <span id="qValue">1</span>
+  </div>
+
+  <script>
+    let audioContext;
+    let oscillators = [];
+    let gainNode;
+    let filterNode;
+    let oscillatorCount = 1;
+    let spread = 0;
+    let waveType = 'square';
+    let filterType = 'lowpass';
+    let cutoff = 20000;
+    let q = 1;
+
+    // Initialize Web Audio
+    function initAudio() {
+      audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      gainNode = audioContext.createGain();
+      filterNode = audioContext.createBiquadFilter();
+      
+      filterNode.type = filterType;
+      filterNode.frequency.setValueAtTime(cutoff, audioContext.currentTime);
+      filterNode.Q.setValueAtTime(q, audioContext.currentTime);
+
+      gainNode.gain.setValueAtTime(0, audioContext.currentTime);
+      filterNode.connect(gainNode);
+      gainNode.connect(audioContext.destination);
+      updateOscillators();
+    }
+
+    // Update oscillators based on count and wave type
+    function updateOscillators() {
+      // Stop and disconnect existing oscillators
+      oscillators.forEach(osc => {
+        osc.stop();
+        osc.disconnect();
+      });
+      oscillators = [];
+
+      // Create new oscillators
+      for (let i = 0; i < oscillatorCount; i++) {
+        const oscillator = audioContext.createOscillator();
+        oscillator.type = waveType;
+        oscillator.frequency.setValueAtTime(261.63, audioContext.currentTime);
+        oscillator.connect(filterNode);
+        oscillator.start();
+        oscillators.push(oscillator);
+      }
+    }
+
+    // Start audio and MIDI on button click
+    document.getElementById('startButton').addEventListener('click', () => {
+      initAudio();
+      if (navigator.requestMIDIAccess) {
+        navigator.requestMIDIAccess().then(onMIDISuccess, onMIDIFailure);
+      } else {
+        document.getElementById('status').textContent = "Web MIDI API not supported in this browser.";
+      }
+    });
+
+    // Success callback
+    function onMIDISuccess(midiAccess) {
+      document.getElementById('status').textContent = "MIDI Access granted!";
+      const inputs = midiAccess.inputs.values();
+
+      for (let input of inputs) {
+        input.onmidimessage = getMIDIMessage;
+      }
+    }
+
+    // Failure callback
+    function onMIDIFailure() {
+      document.getElementById('status').textContent = "Could not access MIDI devices.";
+    }
+
+    const smallTime = 0.0001;
+    const pressedNotes = [];
+    let pitchBendCents = 0;
+    let glideTime = 0.02 + smallTime;
+    let releaseTime = 0.01 + smallTime;
+
+    // Update wave type from select
+    const waveTypeSelect = document.getElementById('waveType');
+    waveTypeSelect.addEventListener('change', () => {
+      waveType = waveTypeSelect.value;
+      if (audioContext) {
+        updateOscillators();
+      }
+    });
+
+    // Update oscillator count from slider
+    const oscillatorCountSlider = document.getElementById('oscillatorCount');
+    const oscillatorCountDisplay = document.getElementById('oscillatorCountValue');
+    oscillatorCountSlider.addEventListener('input', () => {
+      oscillatorCount = parseInt(oscillatorCountSlider.value);
+      oscillatorCountDisplay.textContent = oscillatorCount;
+      if (audioContext) {
+        updateOscillators();
+      }
+    });
+
+    // Update spread from slider
+    const spreadSlider = document.getElementById('spreadSlider');
+    const spreadValueDisplay = document.getElementById('spreadValue');
+    spreadSlider.addEventListener('input', () => {
+      spread = parseFloat(spreadSlider.value);
+      spreadValueDisplay.textContent = spread;
+    });
+
+    // Update glide time from slider
+    const glideSlider = document.getElementById('glideSlider');
+    const glideValueDisplay = document.getElementById('glideValue');
+    glideSlider.addEventListener('input', () => {
+      glideTime = parseFloat(glideSlider.value) + smallTime;
+      glideValueDisplay.textContent = `${glideSlider.value}s`;
+    });
+
+    // Update release time from slider
+    const releaseSlider = document.getElementById('releaseSlider');
+    const releaseValueDisplay = document.getElementById('releaseValue');
+    releaseSlider.addEventListener('input', () => {
+      releaseTime = parseFloat(releaseSlider.value) + smallTime;
+      releaseValueDisplay.textContent = `${releaseSlider.value}s`;
+    });
+
+    // Update filter type from select
+    const filterTypeSelect = document.getElementById('filterType');
+    filterTypeSelect.addEventListener('change', () => {
+      filterType = filterTypeSelect.value;
+      if (filterNode) {
+        filterNode.type = filterType;
+      }
+    });
+
+    // Update filter cutoff from slider
+    const cutoffSlider = document.getElementById('cutoffSlider');
+    const cutoffValueDisplay = document.getElementById('cutoffValue');
+    cutoffSlider.addEventListener('input', () => {
+      cutoff = parseFloat(cutoffSlider.value);
+      cutoffValueDisplay.textContent = cutoff;
+      if (filterNode) {
+        filterNode.frequency.setValueAtTime(cutoff, audioContext.currentTime);
+      }
+    });
+
+    // Update filter Q from slider
+    const qSlider = document.getElementById('qSlider');
+    const qValueDisplay = document.getElementById('qValue');
+    qSlider.addEventListener('input', () => {
+      q = parseFloat(qSlider.value);
+      qValueDisplay.textContent = q;
+      if (filterNode) {
+        filterNode.Q.setValueAtTime(q, audioContext.currentTime);
+      }
+    });
+
+    // Handle Note On event
+    function noteOn(note, velocity, channel) {
+      console.log(`Note On: ${note}, Velocity: ${velocity}, Channel: ${channel}`);
+      pressedNotes.push({ note, velocity });
+      const baseDetune = (note - 69) * 100;
+      const effectiveGlideTime = pressedNotes.length > 1 ? glideTime : smallTime;
+      const playGain = 0.1 + (velocity / 127) * 0.3 / oscillatorCount; // Adjust gain for oscillator count
+      gainNode.gain.setTargetAtTime(playGain, audioContext.currentTime, smallTime);
+
+      oscillators.forEach((osc, index) => {
+        const detuneOffset = spread * (index - (oscillatorCount - 1) / 2) / (oscillatorCount - 1 || 1);
+        osc.detune.setTargetAtTime(baseDetune + detuneOffset, audioContext.currentTime, effectiveGlideTime);
+      });
+    }
+
+    // Handle Note Off event
+    function noteOff(note, channel) {
+      console.log(`Note Off: ${note}, Channel: ${channel}`);
+      const index = pressedNotes.findIndex(item => item.note === note);
+      if (index !== -1) {
+        pressedNotes.splice(index, 1);
+      }
+      if (pressedNotes.length === 0) {
+        gainNode.gain.setTargetAtTime(0, audioContext.currentTime, releaseTime);
+      } else {
+        const latestNote = pressedNotes[pressedNotes.length - 1];
+        const baseDetune = (latestNote.note - 69) * 100;
+        const effectiveGlideTime = pressedNotes.length > 1 ? glideTime : smallTime;
+        oscillators.forEach((osc, index) => {
+          const detuneOffset = spread * (index - (oscillatorCount - 1) / 2) / (oscillatorCount - 1 || 1);
+          osc.detune.setTargetAtTime(baseDetune + detuneOffset, audioContext.currentTime, effectiveGlideTime);
+        });
+      }
+    }
+
+    // Handle Pitch Bend event
+    function pitchBend(pitchBendValue, channel) {
+      pitchBendCents = ((pitchBendValue / 16383) * 400) - 200;
+      console.log(`Pitch Bend: Value=${pitchBendValue}, Cents=${pitchBendCents}, Channel: ${channel}`);
+      if (pressedNotes.length > 0) {
+        const latestNote = pressedNotes[pressedNotes.length - 1];
+        const baseDetune = (latestNote.note - 69) * 100;
+        oscillators.forEach((osc, index) => {
+          const detuneOffset = spread * (index - (oscillatorCount - 1) / 2) / (oscillatorCount - 1 || 1);
+          osc.detune.setValueAtTime(baseDetune + detuneOffset + pitchBendCents, audioContext.currentTime);
+        });
+      }
+    }
+
+    // Parse and delegate MIDI messages
+    function getMIDIMessage(message) {
+      console.log(`MIDI Message: Command=${message.data[0]}, Data1=${message.data[1]}, Data2=${message.data[2]}`);
+      const command = message.data[0];
+      const note = message.data[1];
+      const velocity = message.data[2];
+
+      let channel;
+      if (command >= 144 && command <= 159) {
+        channel = (command - 144) + 1; // Note On
+        if (velocity > 0) {
+          noteOn(note, velocity, channel);
+        } else {
+          noteOff(note, channel);
+        }
+      } else if (command >= 128 && command <= 143) {
+        channel = (command - 128) + 1; // Note Off
+        noteOff(note, channel);
+      } else if (command >= 224 && command <= 239) {
+        const pitchBendValue = (message.data[2] << 7) + message.data[1]; // Combine MSB and LSB
+        channel = (command - 224) + 1; // Pitch Bend
+        pitchBend(pitchBendValue, channel);
+      }
+    }
+  </script>
+</body>
+</html>
