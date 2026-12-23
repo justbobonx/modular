@@ -3736,12 +3736,14 @@ class DistortionModule extends BaseModule {
     this.createOutputCircles([{ id: `${this.id}:audio`, label: 'A' }]);
   }
 
-  makeDistortionCurve({ type = 'clip', mix = 50, drive = 10, samples = 256 }) {
+  makeDistortionCurve({ type = 'clip', mix = 50, drive = 10, samples = 257 }) {
+    // odd sample count ensures input 0 maps to an exact center sample (no DC offset on silence)
+    if (samples % 2 === 0) {  samples += 1;  }
     const curve = new Float32Array(samples);
     const normalizedMix = mix / 100;
 
     for (let i = 0; i < samples; i++) {
-      const x = (i * 2) / samples - 1;
+      const x = (i * 2) / (samples - 1) - 1;
       let y;
 
       let yTransform;
@@ -3794,6 +3796,7 @@ class DistortionModule extends BaseModule {
       y = (1 - normalizedMix) * x + normalizedMix * clamp(yTransform, -1, 1);
       curve[i] = y;
     }
+    curve[(samples - 1) / 2] = 0;
     return curve;
   }
 
