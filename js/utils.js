@@ -39,7 +39,15 @@ const gridContainer = document.getElementById('gridContainer');
 const connectionLines = document.getElementById('connectionLines');
 const addModuleContainer = document.getElementById('addModuleContainer');
 
-const isTypingTarget = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+const isTypingTarget = (el) => {
+  if (!el) return false;
+  if (el.tagName === 'TEXTAREA' || el.isContentEditable) return true;
+  if (el.tagName === 'INPUT') {
+    const t = (el.type || 'text').toLowerCase();
+    return t === 'text' || t === 'number' || t === 'search' || t === 'url' || t === 'email' || t === 'password' || t === 'tel';
+  }
+  return false;
+};
 
 // Allow only safe inline formatting tags (b, strong, i, em, u, br, http/https links)
 function sanitizeMemoHtml(html) {
