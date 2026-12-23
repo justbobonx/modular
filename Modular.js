@@ -1698,6 +1698,19 @@ class SequencerModule extends BaseModule {
     this.lastInputGate = 0;
     this.inputData = new Float32Array(32);
 
+    // tempo/gatet/glide are not AudioParams, so read their modulated
+    // parameterNodes output with analysers (like the gate input)
+    this.tempoInputNode = audioCtx.createAnalyser();
+    this.tempoInputNode.fftSize = 32;
+    this.gatetInputNode = audioCtx.createAnalyser();
+    this.gatetInputNode.fftSize = 32;
+    this.glideInputNode = audioCtx.createAnalyser();
+    this.glideInputNode.fftSize = 32;
+    this.paramData = new Float32Array(32);
+    this.effectiveTempo = this.tempo;
+    this.effectiveGatet = this.gatet;
+    this.effectiveGlide = this.glide;
+
     this.octaveOutputNodes.clear();
     this.octaveGateNodes.clear();
     const numOctaves = this.octaveEnd - this.octaveStart;
@@ -1715,9 +1728,9 @@ class SequencerModule extends BaseModule {
 
     this.inputs = [
       { id: `${this.id}:audio`, nodeOrParam: this.gateInputNode },
-      // { id: `${this.id}:tempp`, nodeOrParam:  },
-      // { id: `${this.id}:gatet`, nodeOrParam:  },
-      // { id: `${this.id}:glide`, nodeOrParam:  } 
+      { id: `${this.id}:tempo`, nodeOrParam: this.tempoInputNode },
+      { id: `${this.id}:gatet`, nodeOrParam: this.gatetInputNode },
+      { id: `${this.id}:glide`, nodeOrParam: this.glideInputNode }
     ];
     this.outputs = [
       { id: `${this.id}:frequency`, node: this.detuneNode },
@@ -1812,11 +1825,13 @@ class SequencerModule extends BaseModule {
     }
     this.lastInputGate = inputGate;
 
+    this.updateEffectiveParams();
+
     //no more if not running
     if( !this.isRunning ){ return; }
 
     const currentTime = audioCtx.currentTime;
-    const stepDuration = 60000 / this.tempo / this.beatsPerMeasure / 1000;
+    const stepDuration = 60000 / this.effectiveTempo / this.beatsPerMeasure / 1000;
 
     // Advance step if current time exceeds next step time
     if (currentTime >= this.nextStepTime) {
@@ -1860,7 +1875,11 @@ class SequencerModule extends BaseModule {
             activeNote = { row, cents: this.notes[row] };
             isTieNote = this.grid[row][this.currentStep] === 2;
           }          
-          const octaveIndex = Math.floor((this.sequenceHeight - 1 - row) / this.notesOctLen);
+          // top row is the octave note of the highest octave, clamp it into that octave
+          const octaveIndex = Math.min(
+            Math.floor((this.sequenceHeight - 1 - row) / this.notesOctLen),
+            this.octaveEnd - this.octaveStart - 1
+          );
           if (!octaveActiveNotes.has(octaveIndex) || row < octaveActiveNotes.get(octaveIndex).row) {
             octaveActiveNotes.set(octaveIndex, { row, cents: this.notes[row] });
             octaveGates.set(octaveIndex, true);
@@ -1870,8 +1889,8 @@ class SequencerModule extends BaseModule {
     }
 
     const currentTime = audioCtx.currentTime;
-    const stepDuration = 60000 / this.tempo / this.beatsPerMeasure / 1000;
-    const gatePercentage = this.gatet;
+    const stepDuration = 60000 / this.effectiveTempo / this.beatsPerMeasure / 1000;
+    const gatePercentage = this.effectiveGatet;
     const gateDuration = gatePercentage * stepDuration;
 
     // Calculate the start time of the current step
@@ -1899,8 +1918,8 @@ class SequencerModule extends BaseModule {
 
     if (activeNote) {
       const targetCents = activeNote.cents;
-      if (isTieNote && this.glide > 0 && this.activeNote !== null) {
-        const glideDuration = gateDuration * this.glide;
+      if (isTieNote && this.effectiveGlide > 0 && this.activeNote !== null) {
+        const glideDuration = gateDuration * this.effectiveGlide;
         const startCents = this.activeNote;
         const centsDiff = targetCents - startCents;
         const glideStartTime = currentStepStartTime;
@@ -1949,16 +1968,35 @@ class SequencerModule extends BaseModule {
     });
   }
 
-  updatePerTempo(){
-    if (!this.isRunning || !audioCtx) {  return;  }
+  readParamInput(analyserNode, fallback) {
+    if (!analyserNode) {  return fallback;  }
+    analyserNode.getFloatTimeDomainData(this.paramData);
+    const value = this.paramData[31];
+    return Number.isFinite(value) ? value : fallback;
+  }
+
+  // effective tempo/gatet/glide = (slider value + sum inputs) * mod inputs
+  updateEffectiveParams() {
+    if (!this.tempoInputNode) {  return;  }
+    const tempo = Math.max(1, this.readParamInput(this.tempoInputNode, this.tempo));
+    this.effectiveGatet = Math.max(0, this.readParamInput(this.gatetInputNode, this.gatet));
+    this.effectiveGlide = Math.max(0, this.readParamInput(this.glideInputNode, this.glide));
+    if (tempo !== this.effectiveTempo) {
+      this.updatePerTempo(this.effectiveTempo, tempo);
+      this.effectiveTempo = tempo;
+    }
+  }
+
+  updatePerTempo(oldTempo = this.effectiveTempo, newTempo = this.tempo){
+    if (!this.isRunning || !audioCtx || !oldTempo) {  return;  }
 
     const currentTime = audioCtx.currentTime;
-    const oldStepDuration = 60000 / this.tempo / this.beatsPerMeasure / 1000;    
+    const oldStepDuration = 60000 / oldTempo / this.beatsPerMeasure / 1000;    
     
     const timeInStep = currentTime - (this.nextStepTime - oldStepDuration);
     const fractionalStep = timeInStep / oldStepDuration;
 
-    const newStepDuration = 60000 / this.tempo / this.beatsPerMeasure / 1000;
+    const newStepDuration = 60000 / newTempo / this.beatsPerMeasure / 1000;
 
     this.nextStepTime = currentTime + (1 - fractionalStep) * newStepDuration;
   }
@@ -2052,7 +2090,7 @@ class SequencerModule extends BaseModule {
       this.pTempo.valueInput,
       'tempo',
       'BPM',
-      () => this.updatePerTempo,
+      () => {},
       this.tempoRangeArray,
       this.tempoValueArray
     );
@@ -2168,9 +2206,58 @@ class SequencerModule extends BaseModule {
     this.createGrid(this.isMinimized);
     this.div.querySelector('.sequencer-grid').classList.toggle('minimized', this.isMinimized);
     this.setupGridListeners();
+    this.syncOctaveOutputs();
     this.updateOutputs();
     redrawConnectionLines();
     saveSettings();
+  }
+
+  // keep per-octave output nodes and this.outputs in sync with the octave range
+  syncOctaveOutputs() {
+    if (!audioCtx || !this.detuneNode) {  return;  }
+    const numOctaves = this.octaveEnd - this.octaveStart;
+
+    [this.octaveOutputNodes, this.octaveGateNodes].forEach(nodeMap => {
+      nodeMap.forEach((node, octave) => {
+        if (octave >= numOctaves) {
+          node.stop();
+          node.disconnect();
+          nodeMap.delete(octave);
+        }
+      });
+      for (let octave = 0; octave < numOctaves; octave++) {
+        if (!nodeMap.has(octave)) {
+          const node = audioCtx.createConstantSource();
+          node.offset.value = 0;
+          node.start();
+          nodeMap.set(octave, node);
+        }
+      }
+    });
+
+    this.outputs = [
+      { id: `${this.id}:frequency`, node: this.detuneNode },
+      { id: `${this.id}:gate`, node: this.gateNode },
+      ...Array.from({ length: numOctaves }, (_, i) => ({
+        id: `${this.id}:octave${i}`,
+        node: this.octaveOutputNodes.get(i)
+      })),
+      ...Array.from({ length: numOctaves }, (_, i) => ({
+        id: `${this.id}:gate${i}`,
+        node: this.octaveGateNodes.get(i)
+      }))
+    ];
+
+    // drop connections from octave outputs that no longer exist
+    const validOutputs = new Set(this.outputs.map(output => output.id));
+    for (const sourceId of Array.from(connections.keys())) {
+      const [sourceModuleId, outputName] = sourceId.split(':');
+      if (parseInt(sourceModuleId) === this.id && /^(octave|gate)\d+$/.test(outputName) && !validOutputs.has(sourceId)) {
+        connections.delete(sourceId);
+      }
+    }
+
+    modules.forEach(module => updateModule(module));
   }
 
   createGrid(minimized = false) {
@@ -2429,17 +2516,18 @@ class ADSRModule extends BaseModule {
   initializeAudio(audioCtx) {
     this.node = new this.ADSRNode(audioCtx);
     var attack = this.node.parameters.get('attack')
-    this.node.parameters.get('attack').value = this.attack;
-    this.node.parameters.get('decay').value = this.decay;
-    this.node.parameters.get('sustain').value = this.sustain;
-    this.node.parameters.get('release').value = this.release;
+    // base values come from the parameterNodes constant sources (sum/mod inputs)
+    this.node.parameters.get('attack').value = 0;
+    this.node.parameters.get('decay').value = 0;
+    this.node.parameters.get('sustain').value = 0;
+    this.node.parameters.get('release').value = 0;
 
     this.inputs = [
       { id: `${this.id}:audio`, nodeOrParam: this.node },
-      // { id: `${this.id}:attack`, nodeOrParam: this.node.parameters.get('attack') },
-      // { id: `${this.id}:decay`, nodeOrParam: this.node.parameters.get('decay') },
-      // { id: `${this.id}:sustain`, nodeOrParam: this.node.parameters.get('sustain') },
-      // { id: `${this.id}:release`, nodeOrParam: this.node.parameters.get('release') }
+      { id: `${this.id}:attack`, nodeOrParam: this.node.parameters.get('attack') },
+      { id: `${this.id}:decay`, nodeOrParam: this.node.parameters.get('decay') },
+      { id: `${this.id}:sustain`, nodeOrParam: this.node.parameters.get('sustain') },
+      { id: `${this.id}:release`, nodeOrParam: this.node.parameters.get('release') }
     ];
     this.outputs = [
       { id: `${this.id}:level`, node: this.node }
@@ -2603,7 +2691,6 @@ class ADSRModule extends BaseModule {
     if (type === 'attack') {
       const newAttack = clamp(x / xScale, this.attackValueArray[0], this.attackValueArray[2]);
       this.updateParameter('attack', newAttack, () => {
-        this.node?.parameters.get('attack').setValueAtTime(newAttack, audioCtx.currentTime);
         this.pAttack.slider.value = this.valueToSlider(newAttack, this.attackRangeArray, this.attackValueArray);
         this.pAttack.valueInput.value = newAttack.toFixed(2);
         this.updateEnvGraph();
@@ -2612,13 +2699,11 @@ class ADSRModule extends BaseModule {
       const newDecay = clamp(x / xScale - this.attack, this.decayValueArray[0], this.decayValueArray[2]);
       const newSustain = clamp(1 - y / height, this.sustainValueArray[0], this.sustainValueArray[1]);
       this.updateParameter('decay', newDecay, () => {
-        this.node?.parameters.get('decay').setValueAtTime(newDecay, audioCtx.currentTime);
         this.pDecay.slider.value = this.valueToSlider(newDecay, this.decayRangeArray, this.decayValueArray);
         this.pDecay.valueInput.value = newDecay.toFixed(2);
         this.updateEnvGraph();
       });
       this.updateParameter('sustain', newSustain, () => {
-        this.node?.parameters.get('sustain').setValueAtTime(newSustain, audioCtx.currentTime);
         this.pSustain.slider.value = this.valueToSlider(newSustain, this.sustainRangeArray, this.sustainValueArray);
         this.pSustain.valueInput.value = newSustain.toFixed(2);
         this.updateEnvGraph();
@@ -2633,13 +2718,11 @@ class ADSRModule extends BaseModule {
       const newSustain = clamp(1 - y / height, this.sustainValueArray[0], this.sustainValueArray[1]);
       
       this.updateParameter('release', newRelease, () => {
-        this.node?.parameters.get('release').setValueAtTime(newRelease, audioCtx.currentTime);
         this.pRelease.slider.value = this.valueToSlider(newRelease, this.releaseRangeArray, this.releaseValueArray);
         this.pRelease.valueInput.value = newRelease.toFixed(2);
         this.updateEnvGraph();
       });
       this.updateParameter('sustain', newSustain, () => {
-        this.node?.parameters.get('sustain').setValueAtTime(newSustain, audioCtx.currentTime);
         this.pSustain.slider.value = this.valueToSlider(newSustain, this.sustainRangeArray, this.sustainValueArray);
         this.pSustain.valueInput.value = newSustain.toFixed(2);
         this.updateEnvGraph();
@@ -2655,12 +2738,7 @@ class ADSRModule extends BaseModule {
       this.pAttack.valueInput,
       'attack',
       's',
-      () => {
-        if (this.node) {
-          this.node.parameters.get('attack').value = this.attack;
-        }
-        this.updateEnvGraph();
-      },
+      () => this.updateEnvGraph(),
       this.attackRangeArray,
       this.attackValueArray
     );
@@ -2670,12 +2748,7 @@ class ADSRModule extends BaseModule {
       this.pDecay.valueInput,
       'decay',
       's',
-      () => {
-        if (this.node) {
-          this.node.parameters.get('decay').value = this.decay;
-        }
-        this.updateEnvGraph();
-      },
+      () => this.updateEnvGraph(),
       this.decayRangeArray,
       this.decayValueArray
     );
@@ -2685,12 +2758,7 @@ class ADSRModule extends BaseModule {
       this.pSustain.valueInput,
       'sustain',
       '',
-      () => {
-        if (this.node) {
-          this.node.parameters.get('sustain').value = this.sustain;
-        }
-        this.updateEnvGraph();
-      },
+      () => this.updateEnvGraph(),
       this.sustainRangeArray,
       this.sustainValueArray
     );
@@ -2700,12 +2768,7 @@ class ADSRModule extends BaseModule {
       this.pRelease.valueInput,
       'release',
       's',
-      () => {
-        if (this.node) {
-          this.node.parameters.get('release').value = this.release;
-        }
-        this.updateEnvGraph();
-      },
+      () => this.updateEnvGraph(),
       this.releaseRangeArray,
       this.releaseValueArray
     );
@@ -2768,7 +2831,7 @@ class RouterModule extends BaseModule {
     this.inputAudioContainer = document.createElement('div');
     this.inputAudioContainer.className = 'audio-input-container';
     inputSetupRow.appendChild(this.inputAudioContainer);
-    // this.addAudioInput({ id: `${this.id}:inputSelect:audio`, container: this.inputAudioContainer });
+    this.addAudioInput({ id: `${this.id}:inputSelect_audio`, container: this.inputAudioContainer });
     this.inputNumInput = this.createText({
       id: `${this.id}:numInputs:audio`,
       value: this.numInputs,
@@ -2788,7 +2851,7 @@ class RouterModule extends BaseModule {
     this.outputAudioContainer = document.createElement('div');
     this.outputAudioContainer.className = 'audio-input-container';
     outputSetupRow.appendChild(this.outputAudioContainer);
-    // this.addAudioInput({ id: `${this.id}:outputSelect:audio`, container: this.outputAudioContainer });
+    this.addAudioInput({ id: `${this.id}:outputSelect_audio`, container: this.outputAudioContainer });
     this.outputNumInput = this.createText({
       id: `${this.id}:numOutputs:audio`,
       value: this.numOutputs,
@@ -2869,6 +2932,8 @@ class RouterModule extends BaseModule {
     this.outputSelectNode = audioCtx.createAnalyser();
     this.outputSelectNode.fftSize = 32;
     this.outputSelectData = new Float32Array(32);
+    this.lastInputSelect = 0;
+    this.lastOutputSelect = 0;
 
     // Sum node (GainNode)
     this.sumNode = audioCtx.createGain();
@@ -2889,6 +2954,8 @@ class RouterModule extends BaseModule {
     });
 
     this.inputs = [      
+      { id: `${this.id}:inputSelect_audio`, nodeOrParam: this.inputSelectNode },
+      { id: `${this.id}:outputSelect_audio`, nodeOrParam: this.outputSelectNode },
       ...Array.from({ length: this.numInputs }, (_, i) => ({
         id: `${this.id}:input_${i}_audio`,
         nodeOrParam: this.inputNodes[i]
@@ -2911,19 +2978,35 @@ class RouterModule extends BaseModule {
     this.updateFrame = requestAnimationFrame(() => this.updateAnalysers());
     if (!audioCtx || audioCtx.state !== 'running') return;
 
+    // CV select: a CV of N selects input/output N (like pressing its toggle).
+    // Only act when the rounded CV changes, and only while a cable is patched,
+    // so a steady CV or an unpatched jack never overrides the manual toggles.
     // Input select
+    const inputConnected = this.isSelectConnected('inputSelect_audio');
     this.inputSelectNode.getFloatTimeDomainData(this.inputSelectData);
-    let inputValue = Math.round(this.inputSelectData[31]);
-    if (inputValue >= 1 && inputValue <= this.numInputs) {
-      this.toggleInput(inputValue - 1);
+    let inputValue = inputConnected ? Math.round(this.inputSelectData[31]) : 0;
+    if (inputValue !== this.lastInputSelect) {
+      this.lastInputSelect = inputValue;
+      if (inputValue >= 1 && inputValue <= this.numInputs) {
+        this.toggleInput(inputValue - 1);
+      }
     }
 
     // Output select
+    const outputConnected = this.isSelectConnected('outputSelect_audio');
     this.outputSelectNode.getFloatTimeDomainData(this.outputSelectData);
-    let outputValue = Math.round(this.outputSelectData[31]);
-    if (outputValue >= 1 && outputValue <= this.numOutputs) {
-      this.toggleOutput(outputValue - 1);
+    let outputValue = outputConnected ? Math.round(this.outputSelectData[31]) : 0;
+    if (outputValue !== this.lastOutputSelect) {
+      this.lastOutputSelect = outputValue;
+      if (outputValue >= 1 && outputValue <= this.numOutputs) {
+        this.toggleOutput(outputValue - 1);
+      }
     }
+  }
+
+  isSelectConnected(selectName) {
+    const targetId = `${this.id}:${selectName}:sum`;
+    return Array.from(connections.values()).some(dests => dests.includes(targetId));
   }
 
   toggleInput(index) {
@@ -3648,8 +3731,8 @@ class DistortionModule extends BaseModule {
     if (this.node) {
       this.node.curve = this.makeDistortionCurve({
         type: this.type,
-        mix: this.mix,
-        drive: this.drive
+        mix: this.effectiveMix ?? this.mix,
+        drive: this.effectiveDrive ?? this.drive
       });
       this.node.oversample = '2x';
     }
@@ -3664,15 +3747,49 @@ class DistortionModule extends BaseModule {
     });
     this.node.oversample = '2x';
 
+    // drive/mix are not AudioParams, so read their modulated parameterNodes
+    // output with analysers and rebuild the curve when they change
+    this.driveInputNode = audioCtx.createAnalyser();
+    this.driveInputNode.fftSize = 32;
+    this.mixInputNode = audioCtx.createAnalyser();
+    this.mixInputNode.fftSize = 32;
+    this.paramData = new Float32Array(32);
+    this.effectiveDrive = this.drive;
+    this.effectiveMix = this.mix;
+
     this.inputs = [
       { id: `${this.id}:audio`, nodeOrParam: this.node },
-      // { id: `${this.id}:drive`, nodeOrParam: this.node },
-      // { id: `${this.id}:mix`, nodeOrParam: this.node }
+      { id: `${this.id}:drive`, nodeOrParam: this.driveInputNode },
+      { id: `${this.id}:mix`, nodeOrParam: this.mixInputNode }
     ];
     this.outputs = [
       { id: `${this.id}:audio`, node: this.node }
     ];
     super.initializeAudio(audioCtx);
+
+    this.updateFrame = requestAnimationFrame(() => this.updateModulatedParams());
+  }
+
+  readParamInput(analyserNode, fallback) {
+    analyserNode.getFloatTimeDomainData(this.paramData);
+    const value = this.paramData[31];
+    return Number.isFinite(value) ? value : fallback;
+  }
+
+  // effective drive/mix = (slider value + sum inputs) * mod inputs.
+  // mix is part of each curve formula (not just a dry/wet blend), so the
+  // curve is regenerated, only when the effective values actually change.
+  updateModulatedParams() {
+    this.updateFrame = requestAnimationFrame(() => this.updateModulatedParams());
+    if (!audioCtx || audioCtx.state !== 'running' || !this.driveInputNode) {  return;  }
+
+    const drive = Math.max(0, this.readParamInput(this.driveInputNode, this.drive));
+    const mix = clamp(this.readParamInput(this.mixInputNode, this.mix), 0, 100);
+    if (Math.abs(drive - this.effectiveDrive) > 0.001 || Math.abs(mix - this.effectiveMix) > 0.001) {
+      this.effectiveDrive = drive;
+      this.effectiveMix = mix;
+      this.updateDistortion();
+    }
   }
 
   setupEventListeners() {
@@ -3707,6 +3824,12 @@ class DistortionModule extends BaseModule {
   destroyAudio() {
     if (this.node) {
       this.node.disconnect();
+    }
+    this.driveInputNode?.disconnect();
+    this.mixInputNode?.disconnect();
+    if (this.updateFrame) {
+      cancelAnimationFrame(this.updateFrame);
+      this.updateFrame = null;
     }
     this.modulationNodes.forEach(node => node.disconnect());
     this.modulationNodes.clear();
@@ -5263,6 +5386,12 @@ function loadSettings() {
     addModule('masterout', { posX: minGridAreaWidth - 285, posY: 30 });  
   }
   
+  // make sure the next added module gets a fresh id (e.g. after a fresh
+  // project created Master Out, or when loadSettings runs more than once)
+  modules.forEach(module => {
+    nextModuleId = Math.max(nextModuleId, module.id + 1);
+  });
+
   modules.forEach(module =>  module.updateUI());
   
   updateGridContainerSize('andPosition');    
