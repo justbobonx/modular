@@ -933,6 +933,13 @@ span {
   border: 1px solid #44444400;
   color: #cccccc;  
 }
+.memo-text.memo-placeholder {
+  font-style: italic;
+  color: #888888;
+}
+.memo-text a {
+  color: #7bb3ff;
+}
 .module.minimized .memo-text {
   overflow: hidden;
   text-overflow: ellipsis;

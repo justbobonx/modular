@@ -34,6 +34,8 @@ const connectionLines = document.getElementById('connectionLines');
 const addModuleContainer = document.getElementById('addModuleContainer');
 
 {  // modules
+const isTypingTarget = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+
 class BaseModule {
   constructor(id, type, posX, posY, hue, sat, savedData = {}) {
     this.id = id;
@@ -443,6 +445,7 @@ class BaseModule {
   
   destroy() {
     this.destroyAudio();
+    this.removeDocumentListeners();
     if (this.updateFrame) {
       cancelAnimationFrame(this.updateFrame);
       this.updateFrame = null;
@@ -454,6 +457,12 @@ class BaseModule {
     this.dropCircles.clear();
     this.parameterNodes.clear();
     this.modulationNodes.clear();
+  }
+
+  // subclasses store their document-level listeners here as [type, handler] pairs
+  removeDocumentListeners() {
+    (this.documentListeners || []).forEach(([type, handler]) => document.removeEventListener(type, handler));
+    this.documentListeners = [];
   }
 
   destroyAudio() {
@@ -644,7 +653,9 @@ class BaseModule {
   
   setupConnectionListeners() {
     const dragCircles = this.div.querySelectorAll('.drag-circle');
-    dragCircles.forEach(dragCircle => {      
+    dragCircles.forEach(dragCircle => {
+      if (dragCircle.dataset.connectionListeners) {  return;  } // don't stack on rebuilds
+      dragCircle.dataset.connectionListeners = '1';
       dragCircle.removeEventListener('mousedown', this.dragCircleStart);
       dragCircle.addEventListener('mousedown', (e) => {
          if (e.ctrlKey) {
@@ -677,6 +688,8 @@ class BaseModule {
     
     const dropCircles = this.div.querySelectorAll('.drop-circle');
     dropCircles.forEach(dropCircle => {
+      if (dropCircle.dataset.connectionListeners) {  return;  }
+      dropCircle.dataset.connectionListeners = '1';
       dropCircle.removeEventListener('mousedown', this.dragCircleStart);
       dropCircle.addEventListener('mousedown', (e) => {
         if (e.ctrlKey) {
@@ -918,6 +931,12 @@ class VisualizerModule extends BaseModule {
   }
 
   startVisualizer() {
+    // stop the previous draw loop so mode switches don't stack loops
+    this.vizLoopId = (this.vizLoopId || 0) + 1;
+    if (this.updateFrame) {
+      cancelAnimationFrame(this.updateFrame);
+      this.updateFrame = null;
+    }
     if (this.mode === 'oscilloscope') {
       this.startOscilloscopeVisualizer();
     } else {
@@ -935,8 +954,10 @@ class VisualizerModule extends BaseModule {
     const width = this.canvas.width;
     const height = this.canvas.height - ypad * 2;
 
+    const loopId = this.vizLoopId;
     const draw = () => {
-      requestAnimationFrame(draw);
+      if (loopId !== this.vizLoopId) return;
+      this.updateFrame = requestAnimationFrame(draw);
       if (this.isPaused) return;
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, width, height + ypad * 2);
@@ -1005,8 +1026,10 @@ class VisualizerModule extends BaseModule {
     const endBin = Math.floor(maxFreq / binWidth);
     const numBins = endBin - startBin + 1;
 
+    const loopId = this.vizLoopId;
     const draw = () => {
-      requestAnimationFrame(draw);
+      if (loopId !== this.vizLoopId) return;
+      this.updateFrame = requestAnimationFrame(draw);
       if (this.isPaused) return;
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, width, height + ypad * 2);
@@ -1049,8 +1072,7 @@ class VisualizerModule extends BaseModule {
 
   togglePause(paused) {
     this.isPaused = paused != undefined ? paused : !this.isPaused;
-    // this.pauseButton.innerHTML = this.isPaused ? '<i class="material-icons">pause</i>' : '<i class="material-icons">play_arrow</i>';
-    this.pauseButton.innerHTML = '<i class="material-icons">pause</i>';
+    this.pauseButton.innerHTML = this.isPaused ? '<i class="material-icons">play_arrow</i>' : '<i class="material-icons">pause</i>';
     this.pauseButton.classList.toggle('active', this.isPaused);
   }
 
@@ -1070,12 +1092,12 @@ class VisualizerModule extends BaseModule {
     if (this.analyser) {
       this.analyser.disconnect();
     }
-    this.modulationNodes.forEach(node => node.disconnect());
-    this.modulationNodes.clear();
+    this.vizLoopId = (this.vizLoopId || 0) + 1;
     if (this.updateFrame) {
       cancelAnimationFrame(this.updateFrame);
       this.updateFrame = null;
     }
+    super.destroyAudio();
   }
 
   serialize() {
@@ -1095,7 +1117,6 @@ class KeyboardModule extends BaseModule {
     this.midiOn = savedData?.midiOn !== undefined ? savedData?.midiOn : true;
     this.rootOffset = savedData?.rootOffset !== undefined ? parseFloat(savedData.rootOffset) : -7;
     this.lastNote = savedData?.lastNote !== undefined ? parseFloat(savedData.lastNote) : 13;
-    this.rootOffset
     this.updateNotes();
     this.createUI();    
     this.setupEventListeners();
@@ -1271,7 +1292,8 @@ class KeyboardModule extends BaseModule {
     if (!this.detuneNode || !this.gateNode) return;
 
     if (this.activeNote) {
-      const cents = this.activeNote.offsetNote * 100;
+      // pitch plus MIDI pitch bend (+/- 2 semitones)
+      const cents = this.activeNote.offsetNote * 100 + (this.pitchBendCents || 0);
       this.detuneNode.offset.setValueAtTime( cents, audioCtx.currentTime );
       this.gateNode.offset.setValueAtTime(1, audioCtx.currentTime);
     } else {
@@ -1322,8 +1344,7 @@ class KeyboardModule extends BaseModule {
         this.rootOffset = Math.min( this.rootOffset, this.lastNote-1 );
         this.updateNotes();
         this.drawKeyboard(this.isMinimized);
-        this.setActiveNote(null);
-        this.updateOutputs();
+        this.clearOutOfRangeNotes();
       }
     );
 
@@ -1336,21 +1357,25 @@ class KeyboardModule extends BaseModule {
       () => {
         this.updateNotes();
         this.drawKeyboard(this.isMinimized);
-        this.setActiveNote(null);
-        this.updateOutputs();
+        this.clearOutOfRangeNotes();
       }
     );
     
-    document.addEventListener('keydown', (e) => {
+    this.documentListeners = this.documentListeners || [];
+    this.onDocKeyDown = (e) => {
       if (e.repeat) return;
+      if (isTypingTarget(e.target)) return;
       const key = e.key.toLowerCase();
       if (this.keyToNoteOffset[key] === undefined) return;
 
       e.preventDefault();
       this.addKeyPress(this.keyToNoteOffset[key], 127);
-    });
+    };
+    document.addEventListener('keydown', this.onDocKeyDown);
+    this.documentListeners.push(['keydown', this.onDocKeyDown]);
 
-    document.addEventListener('keyup', (e) => {
+    this.onDocKeyUp = (e) => {
+      if (isTypingTarget(e.target)) return;
       const key = e.key.toLowerCase();
       if (this.keyToNoteOffset[key] === undefined) return;
 
@@ -1358,7 +1383,16 @@ class KeyboardModule extends BaseModule {
       const offsetNote = this.keyToNoteOffset[key];
       this.pressedKeys = this.pressedKeys.filter(entry => entry.offsetNote !== offsetNote);
       this.updateActiveNote();
-    });
+    };
+    document.addEventListener('keyup', this.onDocKeyUp);
+    this.documentListeners.push(['keyup', this.onDocKeyUp]);
+  }
+
+  // after the low/high note range changes, drop pressed notes that are no longer on the keyboard
+  clearOutOfRangeNotes() {
+    this.pressedKeys = this.pressedKeys.filter(entry =>
+      entry.offsetNote >= this.rootOffset && entry.offsetNote < this.lastNote);
+    this.updateActiveNote();
   }
 
   updateActiveNote() {
@@ -1475,16 +1509,9 @@ class KeyboardModule extends BaseModule {
   }
 
   midiPitchBend(pitchBendValue, channel) {
+    // 0..16383, center 8192 -> -200..+200 cents
     this.pitchBendCents = ((pitchBendValue / 16383) * 400) - 200;
-    console.log(`Pitch Bend: Value=${pitchBendValue}, Cents=${this.pitchBendCents}, Channel: ${channel}`);
-    if (pressedNotes.length > 0) {
-      const latestNote = pressedNotes[pressedNotes.length - 1];
-      const baseDetune = (latestNote.note - 69) * 100;
-      oscillators.forEach((osc, index) => {
-        const detuneOffset = spread * (index - (oscillatorCount - 1) / 2) / (oscillatorCount - 1 || 1);
-      
-      });
-    }
+    this.updateOutputs();
   }
   
   destroyAudio() {
@@ -1496,8 +1523,7 @@ class KeyboardModule extends BaseModule {
       this.gateNode.stop();
       this.gateNode.disconnect();
     }
-    this.modulationNodes.forEach(node => node.disconnect());
-    this.modulationNodes.clear();
+    super.destroyAudio();
   }
 
   updateToMinimize(shouldMinimize){
@@ -2054,8 +2080,11 @@ class SequencerModule extends BaseModule {
       () => this.rebuildGrid()
     );
 
-    document.addEventListener('keydown', (e) => {
-      if (e.repeat) return;      
+    this.documentListeners = this.documentListeners || [];
+    this.onDocKeyDown = (e) => {
+      if (e.repeat) return;
+      // don't hijack keys while typing in an input/textarea
+      if (isTypingTarget(e.target)) return;
       if (e.code === 'Space') {        
         e.preventDefault();        
         const newState = e.shiftKey ? false : 'toggle';
@@ -2083,7 +2112,9 @@ class SequencerModule extends BaseModule {
         this.updateGridUI();
         this.updateOutputs();
       }
-    });
+    };
+    document.addEventListener('keydown', this.onDocKeyDown);
+    this.documentListeners.push(['keydown', this.onDocKeyDown]);
 
     this.setupSliderListener(
       this.pTempo.slider,
@@ -2119,7 +2150,7 @@ class SequencerModule extends BaseModule {
   }
   
   setupGridListeners() {
-    let isDrawingType = null;
+    this.gridDrawingType = null;
 
     this.gridElements.forEach((row, rowIdx) => {
       row.forEach((square, colIdx) => {
@@ -2127,19 +2158,19 @@ class SequencerModule extends BaseModule {
           e.preventDefault();
           if (e.button === 0) {
             if (e.shiftKey) {
-              isDrawingType = 2; // Tie note
+              this.gridDrawingType = 2; // Tie note
             } else {
-              isDrawingType = 1; // Regular note
+              this.gridDrawingType = 1; // Regular note
             }
           } else if (e.button === 2) {
-            isDrawingType = 0;
+            this.gridDrawingType = 0;
           }
-          this.updateGridSquare( square, rowIdx, colIdx, isDrawingType );
+          this.updateGridSquare( square, rowIdx, colIdx, this.gridDrawingType );
         });
 
         square.addEventListener('mouseenter', () => {
-          if (isDrawingType!==null) {
-            this.updateGridSquare( square, rowIdx, colIdx, isDrawingType );
+          if (this.gridDrawingType!==null) {
+            this.updateGridSquare( square, rowIdx, colIdx, this.gridDrawingType );
           }
         });
       });
@@ -2157,17 +2188,21 @@ class SequencerModule extends BaseModule {
       this.updateGridUI();
     }
 
-    document.addEventListener('mouseup', () => {
-      isDrawingType = null;
-    });
+    // register the document mouseup once (grid is rebuilt often)
+    if (!this.onDocMouseUp) {
+      this.documentListeners = this.documentListeners || [];
+      this.onDocMouseUp = () => {
+        this.gridDrawingType = null;
+      };
+      document.addEventListener('mouseup', this.onDocMouseUp);
+      this.documentListeners.push(['mouseup', this.onDocMouseUp]);
+    }
   }      
   
   rebuildGrid( oldOctaveStart = this.octaveStart ) {
     
     this.getScaleNotes();
         
-    this.sequenceLength = this.measuresPerSeq * this.beatsPerMeasure;
-    
     const oldLength = this.sequenceLength;
     const newLength = this.sequenceLength = this.measuresPerSeq * this.beatsPerMeasure;            
 
@@ -2377,8 +2412,15 @@ class SequencerModule extends BaseModule {
       node.disconnect();
     });
     this.octaveGateNodes.clear();
-    this.modulationNodes.forEach(node => node.disconnect());
-    this.modulationNodes.clear();
+    if (this.gateInputNode) this.gateInputNode.disconnect();
+    if (this.tempoInputNode) this.tempoInputNode.disconnect();
+    if (this.gatetInputNode) this.gatetInputNode.disconnect();
+    if (this.glideInputNode) this.glideInputNode.disconnect();
+    if (this.updateFrame) {
+      cancelAnimationFrame(this.updateFrame);
+      this.updateFrame = null;
+    }
+    super.destroyAudio();
   }
 
   serialize() {
@@ -2581,7 +2623,8 @@ class ADSRModule extends BaseModule {
       });
     });
 
-    document.addEventListener('mousemove', (e) => {
+    this.documentListeners = this.documentListeners || [];
+    this.onDocMouseMove = (e) => {
       if (!draggedPoint) return;
       e.preventDefault();
       const rect = this.svg.getBoundingClientRect();
@@ -2596,9 +2639,11 @@ class ADSRModule extends BaseModule {
       y = clamp(y, 0, height);
 
       this.updateParameterFromDrag(draggedPoint.type, x, y);
-    });
+    };
+    document.addEventListener('mousemove', this.onDocMouseMove);
+    this.documentListeners.push(['mousemove', this.onDocMouseMove]);
 
-    document.addEventListener('mouseup', (e) => {
+    this.onDocMouseUp = (e) => {
       if (draggedPoint) {
         const rect = this.svg.getBoundingClientRect();
         const isOutside = e.clientX < rect.left || e.clientX > rect.right || 
@@ -2611,7 +2656,9 @@ class ADSRModule extends BaseModule {
         }
       }
       draggedPoint = null;      
-    });
+    };
+    document.addEventListener('mouseup', this.onDocMouseUp);
+    this.documentListeners.push(['mouseup', this.onDocMouseUp]);
   }
   
   updateEnvGraph() {
@@ -2778,8 +2825,7 @@ class ADSRModule extends BaseModule {
     if (this.node) {
       this.node.disconnect();
     }
-    this.modulationNodes.forEach(node => node.disconnect());
-    this.modulationNodes.clear();
+    super.destroyAudio();
   }
 
   updateToMinimize(shouldMinimize){
@@ -2803,8 +2849,8 @@ class ADSRModule extends BaseModule {
 class RouterModule extends BaseModule {
   constructor(id, posX, posY, hue, sat, savedData = {}) {
     super(id, 'router', posX, posY, hue, sat, savedData);
-    this.numInputs = savedData?.numInputs !== undefined ? parseInt(savedData.numInputs) : 2;
-    this.numOutputs = savedData?.numOutputs !== undefined ? parseInt(savedData.numOutputs) : 2;
+    this.numInputs = savedData?.numInputs !== undefined ? clamp(parseInt(savedData.numInputs) || 1, 1, 16) : 2;
+    this.numOutputs = savedData?.numOutputs !== undefined ? clamp(parseInt(savedData.numOutputs) || 1, 1, 16) : 2;
     this.inputMode = savedData?.inputMode || 'AND';
     this.outputMode = savedData?.outputMode || 'AND';
     this.inputStates = savedData?.inputStates || Array(this.numInputs).fill(false);
@@ -3107,20 +3153,31 @@ class RouterModule extends BaseModule {
       saveSettings();
     });
 
-    // Input toggle buttons
-    this.inputButtons.forEach((button, i) => {
-      button.addEventListener('click', () => this.toggleInput(i));
-    });
-
-    // Output toggle buttons
-    this.outputButtons.forEach((button, i) => {
-      button.addEventListener('click', () => this.toggleOutput(i));
-    });
+    this.setupColumnListeners();
   }
 
   rebuildColumns() {
-    const newNumInputs = clamp(this.numInputs, 2, 16);
-    const newNumOutputs = clamp(this.numOutputs, 2, 16);
+    // 1 is allowed (1xN / Nx1 routers work); keep the count and the shown value consistent
+    this.numInputs = clamp(this.numInputs, 1, 16);
+    this.numOutputs = clamp(this.numOutputs, 1, 16);
+    this.inputNumInput.value = this.numInputs;
+    this.outputNumInput.value = this.numOutputs;
+    const newNumInputs = this.numInputs;
+    const newNumOutputs = this.numOutputs;
+
+    // drop cables to/from inputs/outputs that no longer exist
+    const isRemovedPort = (portId) => {
+      const [portModuleId, portName] = portId.split(':');
+      if (parseInt(portModuleId) !== this.id) return false;
+      const m = /^(input|output)_(\d+)_audio$/.exec(portName || '');
+      if (!m) return false;
+      return parseInt(m[2]) >= (m[1] === 'input' ? this.numInputs : this.numOutputs);
+    };
+    for (const [sourceId, dests] of Array.from(connections.entries())) {
+      if (isRemovedPort(sourceId)) { connections.delete(sourceId); continue; }
+      const kept = dests.filter(dest => !isRemovedPort(dest));
+      if (kept.length) connections.set(sourceId, kept); else connections.delete(sourceId);
+    }
 
     // Adjust input states
     const newInputStates = Array(newNumInputs).fill(false);
@@ -3161,9 +3218,24 @@ class RouterModule extends BaseModule {
       // node: this.outputNodes[i]
     // }));
     
-    this.setupEventListeners();
+    // only wire up the newly rebuilt column buttons/jacks (don't re-add header/setup listeners)
+    this.setupColumnListeners();
+    this.setupConnectionListeners();
+    modules.forEach(module => updateModule(module));
     redrawConnectionLines();
     saveSettings();
+  }
+
+  setupColumnListeners() {
+    // Input toggle buttons
+    this.inputButtons.forEach((button, i) => {
+      button.addEventListener('click', () => this.toggleInput(i));
+    });
+
+    // Output toggle buttons
+    this.outputButtons.forEach((button, i) => {
+      button.addEventListener('click', () => this.toggleOutput(i));
+    });
   }
 
   destroyAudio() {
@@ -3178,12 +3250,11 @@ class RouterModule extends BaseModule {
     this.outputNodes.forEach(node => {
       node.disconnect();
     });
-    this.modulationNodes.forEach(node => node.disconnect());
-    this.modulationNodes.clear();
     if (this.updateFrame) {
       cancelAnimationFrame(this.updateFrame);
       this.updateFrame = null;
     }
+    super.destroyAudio();
   }
 
   serialize() {
@@ -3332,11 +3403,10 @@ class OscillatorModule extends BaseModule {
       this.node.stop();
       this.node.disconnect();
     }
-    if (this.gainNode) {
-      this.gainNode.disconnect();
+    if (this.levelNode) {
+      this.levelNode.disconnect();
     }
-    this.modulationNodes.forEach(node => node.disconnect());
-    this.modulationNodes.clear();
+    super.destroyAudio();
   }
 
   serialize() {
@@ -3415,8 +3485,7 @@ class WhiteNoiseModule extends BaseModule {
     if (this.gainNode) {
       this.gainNode.disconnect();
     }
-    this.modulationNodes.forEach(node => node.disconnect());
-    this.modulationNodes.clear();
+    super.destroyAudio();
   }
 
   serialize() {
@@ -3573,6 +3642,7 @@ class FilterModule extends BaseModule {
     this.pType.select.addEventListener('change', () => {
       this.type = this.pType.select.value;
       this.node.type = this.type;
+      saveSettings();
     });
 
     this.setupSliderListener(
@@ -3831,8 +3901,7 @@ class DistortionModule extends BaseModule {
       cancelAnimationFrame(this.updateFrame);
       this.updateFrame = null;
     }
-    this.modulationNodes.forEach(node => node.disconnect());
-    this.modulationNodes.clear();
+    super.destroyAudio();
   }
 
   serialize() {
@@ -3845,10 +3914,71 @@ class DistortionModule extends BaseModule {
   }
 }
 
+// Allow only safe inline formatting tags (b, strong, i, em, u, br, http/https links)
+function sanitizeMemoHtml(html) {
+  const allowedTags = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'BR', 'A']);
+  const dropWithContents = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED']);
+  const tpl = document.createElement('template');
+  tpl.innerHTML = String(html || '');
+
+  function cleanNode(node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return document.createTextNode(node.nodeValue);
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return null;
+    }
+    const tag = node.tagName.toUpperCase();
+    if (dropWithContents.has(tag)) {
+      return null;
+    }
+    const frag = document.createDocumentFragment();
+    if (allowedTags.has(tag)) {
+      if (tag === 'A') {
+        const href = (node.getAttribute('href') || '').trim();
+        if (/^https?:\/\//i.test(href)) {
+          const a = document.createElement('a');
+          a.href = href;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          node.childNodes.forEach(child => {
+            const c = cleanNode(child);
+            if (c) a.appendChild(c);
+          });
+          frag.appendChild(a);
+          return frag;
+        }
+      } else {
+        const el = document.createElement(tag.toLowerCase());
+        node.childNodes.forEach(child => {
+          const c = cleanNode(child);
+          if (c) el.appendChild(c);
+        });
+        frag.appendChild(el);
+        return frag;
+      }
+    }
+    node.childNodes.forEach(child => {
+      const c = cleanNode(child);
+      if (c) frag.appendChild(c);
+    });
+    return frag;
+  }
+
+  const out = document.createDocumentFragment();
+  tpl.content.childNodes.forEach(child => {
+    const c = cleanNode(child);
+    if (c) out.appendChild(c);
+  });
+  return out;
+}
+
 class MemoModule extends BaseModule {
   constructor(id, posX, posY, hue, sat, savedData = {}) {
     super(id, 'memo', posX, posY, hue, sat, savedData);
     this.text = savedData?.text;
+    // older saves stored the placeholder markup itself as the text
+    if (this.text === '<i>Click to edit</i>') {  this.text = '';  }
     this.width = savedData?.width || '200px';    
     this.createUI();
     this.setupEventListeners();
@@ -3861,7 +3991,7 @@ class MemoModule extends BaseModule {
     
     this.textDiv = document.createElement('div');
     this.textDiv.className = 'memo-text';
-    this.textDiv.innerHTML = this.text || '<i>Click to edit</i>';
+    this.renderText();
     this.textDiv.style.width = this.width;
     this.div.appendChild(this.textDiv);
   }
@@ -3869,19 +3999,16 @@ class MemoModule extends BaseModule {
   setupEventListeners() {
     super.setupEventListeners();
 
-    this.textDiv.addEventListener('click', () => {
+    this.textDiv.addEventListener('click', (e) => {
+      if (e.target && e.target.closest('a')) {  return;  } // let links open without entering edit mode
       const memoMod = this; 
       const input = document.createElement('textarea');
-      input.value = memoMod.text || '<i>Click to edit</i>';
+      input.value = memoMod.text || '';
       input.className = 'memo-text-input';
       input.style.width = memoMod.width;
 
       memoMod.textDiv.replaceWith(input);
       input.focus();
-      
-      if (input.value === '<i>Click to edit</i>') {
-        input.value="";
-      }
       
       const endEdit = function(e){        
         if (e && e.target && e.type !="blur" && input.contains(e.target)) return; // Skip our clicks
@@ -3889,10 +4016,10 @@ class MemoModule extends BaseModule {
         document.removeEventListener('mousedown', endEdit);
         input.removeEventListener('blur', endEdit);
       
-        memoMod.text = input.value || '<i>Click to edit</i>';
+        memoMod.text = input.value;
         memoMod.width = input.style.width;
         memoMod.textDiv.style.width = memoMod.width;
-        memoMod.textDiv.innerHTML = memoMod.text;
+        memoMod.renderText();
         input.replaceWith(memoMod.textDiv);
         
         saveSettings();
@@ -3908,6 +4035,17 @@ class MemoModule extends BaseModule {
         }
       });
     });
+  }
+
+  // safe formatting tags only (b, strong, i, em, u, br, http/https links), with placeholder when empty
+  renderText() {
+    const isEmpty = !this.text;
+    if (isEmpty) {
+      this.textDiv.textContent = 'Click to edit';
+    } else {
+      this.textDiv.replaceChildren(sanitizeMemoHtml(this.text));
+    }
+    this.textDiv.classList.toggle('memo-placeholder', isEmpty);
   }
 
   initializeAudio(audioCtx) {
@@ -4117,7 +4255,7 @@ function setupPanAndZoom() {
   const controlsContainer = document.querySelector('.controls-container');
   const addModuleContainer = document.querySelector('.add-module-container');
 
-  let buttonZoom = localStorage.getItem('isShiftPressed') || 1;
+  let buttonZoom = localStorage.getItem('madulor_buttonZoom') || 1;
   let lastZoom = null;
   let isShifted=false;
   
@@ -4255,6 +4393,7 @@ function initializeWorkControls() {
     'keyboard': -1,
     'sequencer': -1,
     'adsr': -0.75,
+    'router': 0,
     'oscillator': -0.5,
     'whitenoise': -0.5,    
     'memo': 0,
