@@ -153,7 +153,9 @@ function createAudioTimedLoop(audioCtx, callback, interval) {
 }
 
 function formatDisplayNumber(value) {
-  return Math.abs(value) <= 1 ? value.toFixed(2) : Math.abs(value) < 1000 ? value.toFixed(1) : Math.round(value);
+  const abs = Math.abs(value);
+  if (abs > 0 && abs < 0.01) {  return value.toFixed(3);  }  // e.g. ULFO 0.001..0.009
+  return abs <= 1 ? value.toFixed(2) : abs < 1000 ? value.toFixed(1) : Math.round(value);
 }
 
 function mod(n, m) {  return ((n % m) + m) % m;  }
