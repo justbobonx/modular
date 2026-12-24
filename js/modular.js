@@ -170,7 +170,6 @@ function init(){
 
   
   window.startAudio = (e) => {
-    console.log(e.key);
     if (nonInteractiveKeys.includes(e.key)) {  return;  }
     for(let i=0;i<4;i++){  setRandomTitleColors();  }    
     e.stopPropagation();
@@ -184,5 +183,5 @@ function init(){
   
   document.addEventListener('mousedown', startAudio);
   document.addEventListener('keydown', startAudio);
-  document.removeEventListener('touchstart', startAudio);  
+  document.addEventListener('touchstart', startAudio);  
 }  init();

@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MoD-U-LaR Export Tester</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: #181a1f;
+      color: #e6e8ec;
+    }
+    h1 { margin: 0 0 10px; font-size: 30px; }
+    .sub { margin: 0 0 22px; color: #9aa3b2; font-size: 19px; }
+    .panel {
+      background: #232730;
+      border: 1px solid #343a46;
+      border-radius: 8px;
+      padding: 20px;
+      margin-bottom: 20px;
+      max-width: 1080px;
+    }
+    .panel h2 {
+      margin: 0 0 14px;
+      font-size: 20px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #9aa3b2;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+    button {
+      background: #313846;
+      color: #eef1f6;
+      border: 1px solid #485266;
+      border-radius: 7px;
+      padding: 12px 21px;
+      font-size: 19px;
+      cursor: pointer;
+      user-select: none;
+    }
+    button:hover { background: #3d4658; }
+    button:active, button.active {
+      background: #3b82f6;
+      border-color: #60a5fa;
+      color: #fff;
+    }
+    button.danger { background: #5a262c; border-color: #843740; }
+    button.danger:hover { background: #743038; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .status {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 18px;
+      padding: 12px 15px;
+      border-radius: 5px;
+      background: #14171d;
+      color: #a7f3d0;
+      border: 1px solid #2b313d;
+    }
+    .status.error { color: #fca5a5; }
+    label { font-size: 19px; color: #c4cbd6; display: inline-flex; align-items: center; gap: 12px; }
+    input[type="range"] { vertical-align: middle; width: 220px; height: 24px; }
+    .keys {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    .key {
+      min-width: 66px;
+      padding: 22px 10px;
+      text-align: center;
+      font-weight: 600;
+    }
+    .key.sharp { background: #161920; border-color: #3a4252; }
+    .key.sharp.active { background: #2563eb; }
+    .router-box {
+      border-top: 1px solid #343a46;
+      padding-top: 10px;
+      margin-top: 10px;
+    }
+    .router-box:first-child { border-top: none; padding-top: 0; margin-top: 0; }
+    .muted { color: #8791a3; font-size: 19px; }
+  </style>
+</head>
+<body>
+  <h1>MoD-U-LaR Export Tester</h1>
+  <p class="sub">Drop this file in your <code>modular</code> folder, paste the output of <strong>Sound &gt; JS</strong> into the script below, and open it via your local server.</p>
+
+  <div class="panel">
+    <div id="status" class="status">Ready. Click Init Sound, Start, or a key below.</div>
+  </div>
+
+  <div class="panel">
+    <h2>Engine &amp; Sequencers</h2>
+    <div class="row" style="margin-bottom: 10px;">
+      <button id="btnInit">Init Sound</button>
+      <button id="btnStart">Start (from 0)</button>
+      <button id="btnResume">Resume</button>
+      <button id="btnStop">Stop</button>
+      <button id="btnDestroy" class="danger">Destroy</button>
+    </div>
+    <div class="row">
+      <label>Volume
+        <input id="volSlider" type="range" min="0" max="1" step="0.01" value="0.8">
+        <span id="volVal">0.80</span>
+      </label>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Keyboard (C4 &ndash; C5)</h2>
+    <div id="keys" class="keys"></div>
+    <div class="row">
+      <button id="btnAllNotesOff">All Notes Off</button>
+      <label>Pitch Bend
+        <input id="bendSlider" type="range" min="-200" max="200" step="1" value="0">
+        <span id="bendVal">0 cents</span>
+      </label>
+      <button id="btnBendReset">Reset Bend</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Routers</h2>
+    <div id="routers" class="muted">Init a patch with a Router to see input/output toggles here.</div>
+  </div>
+
+  <script>
+    // ============================================================
+    // PASTE MODULAR JS CODE HERE (from "Sound > JS")
+    // ============================================================
+
+
+    // ============================================================
+    // END PASTE
+    // ============================================================
+
+    let audioCtx = null;
+    let masterGain = null;
+    let sound = null;
+
+    const statusEl = document.getElementById("status");
+    const volSlider = document.getElementById("volSlider");
+    const volVal = document.getElementById("volVal");
+    const bendSlider = document.getElementById("bendSlider");
+    const bendVal = document.getElementById("bendVal");
+    const keysEl = document.getElementById("keys");
+    const routersEl = document.getElementById("routers");
+
+    function setStatus(msg, isError) {
+      statusEl.textContent = msg;
+      statusEl.classList.toggle("error", !!isError);
+    }
+
+    async function ensureSound() {
+      if (typeof createSound !== "function") {
+        setStatus("No createSound() found — paste your Sound > JS export into Modular-ExportTester.html first.", true);
+        return null;
+      }
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = parseFloat(volSlider.value);
+        masterGain.connect(audioCtx.destination);
+      }
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
+      if (!sound) {
+        try {
+          sound = await createSound(audioCtx, {
+            destination: masterGain,
+            adsrWorkletUrl: "./Modular-AdsrNode.js"
+          });
+          renderRouters();
+          setStatus(
+            "Loaded: " +
+            sound.sequencers.length + " sequencer(s), " +
+            sound.keyboards.length + " keyboard(s), " +
+            sound.routers.length + " router(s)."
+          );
+        } catch (err) {
+          console.error(err);
+          setStatus("Error creating sound: " + err.message, true);
+          return null;
+        }
+      }
+      return sound;
+    }
+
+    function renderRouters() {
+      routersEl.innerHTML = "";
+      if (!sound || !sound.routers.length) {
+        routersEl.className = "muted";
+        routersEl.textContent = "No routers in this patch.";
+        return;
+      }
+      routersEl.className = "";
+      sound.routers.forEach((r, idx) => {
+        const box = document.createElement("div");
+        box.className = "router-box";
+
+        const title = document.createElement("div");
+        title.style.marginBottom = "6px";
+        title.style.fontSize = "19px";
+        title.textContent = "Router " + (idx + 1) + " (In: " + r.inputMode + ", Out: " + r.outputMode + ")";
+        box.appendChild(title);
+
+        const inRow = document.createElement("div");
+        inRow.className = "row";
+        inRow.style.marginBottom = "6px";
+        for (let i = 0; i < r.numInputs; i++) {
+          const btn = document.createElement("button");
+          btn.textContent = "In " + (i + 1);
+          btn.classList.toggle("active", !!r.inputStates[i]);
+          btn.addEventListener("click", () => {
+            r.toggleInput(i);
+            renderRouters();
+          });
+          inRow.appendChild(btn);
+        }
+        box.appendChild(inRow);
+
+        const outRow = document.createElement("div");
+        outRow.className = "row";
+        for (let i = 0; i < r.numOutputs; i++) {
+          const btn = document.createElement("button");
+          btn.textContent = "Out " + (i + 1);
+          btn.classList.toggle("active", !!r.outputStates[i]);
+          btn.addEventListener("click", () => {
+            r.toggleOutput(i);
+            renderRouters();
+          });
+          outRow.appendChild(btn);
+        }
+        box.appendChild(outRow);
+
+        routersEl.appendChild(box);
+      });
+    }
+
+    // Build C4..C5 piano buttons
+    const notes = [
+      { label: "C4", offset: 0 },
+      { label: "C#", offset: 1, sharp: true },
+      { label: "D",  offset: 2 },
+      { label: "D#", offset: 3, sharp: true },
+      { label: "E",  offset: 4 },
+      { label: "F",  offset: 5 },
+      { label: "F#", offset: 6, sharp: true },
+      { label: "G",  offset: 7 },
+      { label: "G#", offset: 8, sharp: true },
+      { label: "A",  offset: 9 },
+      { label: "A#", offset: 10, sharp: true },
+      { label: "B",  offset: 11 },
+      { label: "C5", offset: 12 }
+    ];
+
+    notes.forEach(n => {
+      const btn = document.createElement("button");
+      btn.className = "key" + (n.sharp ? " sharp" : "");
+      btn.textContent = n.label;
+      let held = false;
+
+      btn.addEventListener("pointerdown", async (e) => {
+        e.preventDefault();
+        const s = await ensureSound();
+        if (!s || !s.keyboards.length) {
+          if (s) setStatus("This patch has no Keyboard wired to Master Out.");
+          return;
+        }
+        held = true;
+        btn.classList.add("active");
+        s.keyboards.forEach(kb => kb.noteOn(n.offset));
+      });
+
+      const release = () => {
+        if (!held) return;
+        held = false;
+        btn.classList.remove("active");
+        if (sound) sound.keyboards.forEach(kb => kb.noteOff(n.offset));
+      };
+      btn.addEventListener("pointerup", release);
+      btn.addEventListener("pointerleave", release);
+      btn.addEventListener("pointercancel", release);
+
+      keysEl.appendChild(btn);
+    });
+
+    document.getElementById("btnInit").addEventListener("click", () => ensureSound());
+
+    document.getElementById("btnStart").addEventListener("click", async () => {
+      const s = await ensureSound();
+      if (!s) return;
+      s.start(true);
+      setStatus("Started (" + s.sequencers.length + " sequencer(s)).");
+    });
+
+    document.getElementById("btnResume").addEventListener("click", async () => {
+      const s = await ensureSound();
+      if (!s) return;
+      s.start(false);
+      setStatus("Resumed.");
+    });
+
+    document.getElementById("btnStop").addEventListener("click", () => {
+      if (!sound) return;
+      sound.stop();
+      setStatus("Stopped.");
+    });
+
+    document.getElementById("btnDestroy").addEventListener("click", () => {
+      if (!sound) return;
+      sound.destroy();
+      sound = null;
+      routersEl.className = "muted";
+      routersEl.textContent = "Destroyed. Click Init Sound or Start to recreate.";
+      setStatus("Destroyed sound instance.");
+    });
+
+    document.getElementById("btnAllNotesOff").addEventListener("click", () => {
+      if (!sound) return;
+      sound.keyboards.forEach(kb => kb.allNotesOff());
+    });
+
+    volSlider.addEventListener("input", () => {
+      const v = parseFloat(volSlider.value);
+      volVal.textContent = v.toFixed(2);
+      if (masterGain && audioCtx) {
+        masterGain.gain.setTargetAtTime(v, audioCtx.currentTime, 0.01);
+      }
+    });
+
+    bendSlider.addEventListener("input", () => {
+      const cents = parseInt(bendSlider.value, 10);
+      bendVal.textContent = cents + " cents";
+      if (sound) sound.keyboards.forEach(kb => kb.pitchBend(cents));
+    });
+
+    document.getElementById("btnBendReset").addEventListener("click", () => {
+      bendSlider.value = "0";
+      bendVal.textContent = "0 cents";
+      if (sound) sound.keyboards.forEach(kb => kb.pitchBend(0));
+    });
+  </script>
+</body>
+</html>
