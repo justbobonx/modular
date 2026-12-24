@@ -15,7 +15,7 @@
     autoStart       true to start the sequencers right away (default false, like a freshly loaded patch)
 
   and returns a handle:
-    { masterOut, nodes, keyboards, sequencers, routers, start(), stop(), destroy() }
+    { masterOut, nodes, keyboards, sequencers, routers, cvs, start(), stop(), destroy() }
 
   Only modules wired (directly or indirectly) into Master Out are exported, and
   muted cables are left out, just like in the live patch.
@@ -108,6 +108,9 @@ function exportSound() {
   line('//   sound.keyboards[0]?.noteOn(0);    // play middle C (semitone offset from C4)');
   line('//   sound.keyboards[0]?.noteOff(0);');
   line('//   sound.start(true);                // start the sequencers from step 0');
+  if (hasType('cv')) {
+    line('//   sound.cvs[0]?.setValue(0.5);      // move a CV module\'s value');
+  }
   line('//   sound.stop();                     // stop the sequencers, release keyboard notes');
   line('//   sound.destroy();                  // stop and disconnect everything');
   line('');
@@ -134,6 +137,7 @@ function exportSound() {
   line(I + 'const keyboards = [];');
   line(I + 'const sequencers = [];');
   line(I + 'const routers = [];');
+  line(I + 'const cvs = [];');
   line(I + 'const sources = [];      // started source nodes, stopped on destroy()');
   line(I + 'let destroyed = false;');
   line('');
@@ -440,6 +444,36 @@ function exportSound() {
         line(I + 'nodes[' + id + "] = { type: 'whitenoise', node: " + n + ', gainNode: ' + l + ' };');
         break;
       }
+      case 'cv': {
+        const n = 'constant_cv_' + id;
+        nodeVars[id].node = n;
+        // scale + bipolar; older patches saved a 'range' like '0..1' or '-1200..1200'
+        const cvLegacy = { '0..1': [1, false], '-1..1': [1, true], '0..10': [10, false], '-100..100': [100, true], '-1200..1200': [1200, true], '0..2000': [2400, false] };
+        const legacy = serialized.scale === undefined && Object.prototype.hasOwnProperty.call(cvLegacy, serialized.range) ? cvLegacy[serialized.range] : null;
+        let cvScale = serialized.scale !== undefined ? Number(serialized.scale) : (legacy ? legacy[0] : 1);
+        if (cvScale === 2000) cvScale = 2400;  // old 2000 scale is now 2400
+        if (![1, 10, 100, 1200, 2400].includes(cvScale)) cvScale = 1;
+        const cvBipolar = serialized.bipolar !== undefined ? (serialized.bipolar === true || serialized.bipolar === 'true') : (legacy ? legacy[1] : false);
+        line(I + 'const ' + n + ' = audioCtx.createConstantSource();');
+        line(I + n + '.offset.value = ' + num(serialized.value, 0) + ';');
+        line(I + n + '.start();');
+        line(I + 'sources.push(' + n + ');');
+        line(I + 'cvs.push({');
+        line(I + '  id: ' + id + ',');
+        line(I + '  scale: ' + cvScale + ',');
+        line(I + '  bipolar: ' + cvBipolar + ',');
+        line(I + '  node: ' + n + ',');
+        line(I + '  getValue() { return ' + n + '.offset.value; },');
+        line(I + '  setValue(value) {');
+        line(I + '    value = Number(value);');
+        line(I + '    if (!Number.isFinite(value)) return;');
+        line(I + '    const min = ' + (cvBipolar ? -cvScale : 0) + ', max = ' + cvScale + ';');
+        line(I + '    ' + n + '.offset.setTargetAtTime(Math.max(min, Math.min(max, value)), audioCtx.currentTime, smallAudioTime);');
+        line(I + '  }');
+        line(I + '});');
+        line(I + 'nodes[' + id + "] = { type: 'cv', node: " + n + ', cv: cvs[cvs.length - 1] };');
+        break;
+      }
       case 'gain': {
         const n = 'gain_' + id;
         nodeVars[id].node = n;
@@ -540,6 +574,8 @@ function exportSound() {
       }
       case 'oscillator':
         return sourceParam === 'audio' ? nodeVars[id].levelNode : null;
+      case 'cv':
+        return sourceParam === 'audio' ? nodeVars[id].node : null;
       case 'whitenoise':
         return sourceParam === 'audio' ? nodeVars[id].gainNode : null;
       case 'adsr':
@@ -613,6 +649,7 @@ function exportSound() {
   line(I + '  keyboards,');
   line(I + '  sequencers,');
   line(I + '  routers,');
+  line(I + '  cvs,');
   line(I + '  // start all sequencers (reset = true starts from step 0)');
   line(I + '  start(reset = false) {');
   line(I + "    if (audioCtx.state === 'suspended') audioCtx.resume();");

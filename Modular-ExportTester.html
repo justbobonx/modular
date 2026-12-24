@@ -129,6 +129,11 @@
   </div>
 
   <div class="panel">
+    <h2>CV Controls</h2>
+    <div id="cvs" class="muted">Init a patch with a CV module to see CV sliders here.</div>
+  </div>
+
+  <div class="panel">
     <h2>Routers</h2>
     <div id="routers" class="muted">Init a patch with a Router to see input/output toggles here.</div>
   </div>
@@ -137,6 +142,179 @@
     // ============================================================
     // PASTE MODULAR JS CODE HERE (from "Sound > JS")
     // ============================================================
+
+    // Sound engine exported from MoD-U-LaR: ProJek 28
+//
+// Usage in a game:
+//   const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+//   const sound = await createSound(audioCtx);
+//   sound.keyboards[0]?.noteOn(0);    // play middle C (semitone offset from C4)
+//   sound.keyboards[0]?.noteOff(0);
+//   sound.start(true);                // start the sequencers from step 0
+//   sound.cvs[0]?.setValue(0.5);      // move a CV module's value
+//   sound.stop();                     // stop the sequencers, release keyboard notes
+//   sound.destroy();                  // stop and disconnect everything
+
+async function createSound(audioCtx, options = {}) {
+  const destination = options.destination || audioCtx.destination;
+  const smallAudioTime = 16 / audioCtx.sampleRate;
+  const nodes = {};        // moduleId -> { type, ...audio nodes }
+  const keyboards = [];
+  const sequencers = [];
+  const routers = [];
+  const cvs = [];
+  const sources = [];      // started source nodes, stopped on destroy()
+  let destroyed = false;
+
+  // Module 1: masterout
+  const gain_1 = audioCtx.createGain();
+  gain_1.gain.value = 0.073;
+  gain_1.connect(destination);
+  nodes[1] = { type: 'masterout', node: gain_1 };
+
+  // Module 2: oscillator
+  const osc_2 = audioCtx.createOscillator();
+  osc_2.type = "sawtooth";
+  osc_2.frequency.value = 0;
+  osc_2.detune.value = 0;
+  osc_2.start();
+  sources.push(osc_2);
+  const gain_level_2 = audioCtx.createGain();
+  gain_level_2.gain.value = 0;
+  osc_2.connect(gain_level_2);
+  const frequency_constant_2 = audioCtx.createConstantSource();
+  frequency_constant_2.offset.value = 101.5;
+  frequency_constant_2.start();
+  sources.push(frequency_constant_2);
+  const frequency_gain_2 = audioCtx.createGain();
+  frequency_gain_2.gain.value = 0;
+  frequency_constant_2.connect(frequency_gain_2);
+  const detune_constant_2 = audioCtx.createConstantSource();
+  detune_constant_2.offset.value = 0;
+  detune_constant_2.start();
+  sources.push(detune_constant_2);
+  const detune_gain_2 = audioCtx.createGain();
+  detune_gain_2.gain.value = 1;
+  detune_constant_2.connect(detune_gain_2);
+  const level_constant_2 = audioCtx.createConstantSource();
+  level_constant_2.offset.value = 1;
+  level_constant_2.start();
+  sources.push(level_constant_2);
+  const level_gain_2 = audioCtx.createGain();
+  level_gain_2.gain.value = 1;
+  level_constant_2.connect(level_gain_2);
+  nodes[2] = { type: 'oscillator', node: osc_2, levelNode: gain_level_2 };
+
+  // Module 3: oscillator
+  const osc_3 = audioCtx.createOscillator();
+  osc_3.type = "square";
+  osc_3.frequency.value = 0;
+  osc_3.detune.value = 0;
+  osc_3.start();
+  sources.push(osc_3);
+  const gain_level_3 = audioCtx.createGain();
+  gain_level_3.gain.value = 0;
+  osc_3.connect(gain_level_3);
+  const frequency_constant_3 = audioCtx.createConstantSource();
+  frequency_constant_3.offset.value = 0.8746;
+  frequency_constant_3.start();
+  sources.push(frequency_constant_3);
+  const frequency_gain_3 = audioCtx.createGain();
+  frequency_gain_3.gain.value = 0;
+  frequency_constant_3.connect(frequency_gain_3);
+  const detune_constant_3 = audioCtx.createConstantSource();
+  detune_constant_3.offset.value = -19;
+  detune_constant_3.start();
+  sources.push(detune_constant_3);
+  const detune_gain_3 = audioCtx.createGain();
+  detune_gain_3.gain.value = 1;
+  detune_constant_3.connect(detune_gain_3);
+  const level_constant_3 = audioCtx.createConstantSource();
+  level_constant_3.offset.value = 1;
+  level_constant_3.start();
+  sources.push(level_constant_3);
+  const level_gain_3 = audioCtx.createGain();
+  level_gain_3.gain.value = 1;
+  level_constant_3.connect(level_gain_3);
+  nodes[3] = { type: 'oscillator', node: osc_3, levelNode: gain_level_3 };
+
+  // Module 6: cv
+  const constant_cv_6 = audioCtx.createConstantSource();
+  constant_cv_6.offset.value = 0.49;
+  constant_cv_6.start();
+  sources.push(constant_cv_6);
+  cvs.push({
+    id: 6,
+    scale: 1,
+    bipolar: false,
+    node: constant_cv_6,
+    getValue() { return constant_cv_6.offset.value; },
+    setValue(value) {
+      value = Number(value);
+      if (!Number.isFinite(value)) return;
+      const min = 0, max = 1;
+      constant_cv_6.offset.setTargetAtTime(Math.max(min, Math.min(max, value)), audioCtx.currentTime, smallAudioTime);
+    }
+  });
+  nodes[6] = { type: 'cv', node: constant_cv_6, cv: cvs[cvs.length - 1] };
+
+  // Parameter nodes -> module parameters
+  frequency_gain_2.connect(osc_2.frequency);
+  detune_gain_2.connect(osc_2.detune);
+  level_gain_2.connect(gain_level_2.gain);
+  frequency_gain_3.connect(osc_3.frequency);
+  detune_gain_3.connect(osc_3.detune);
+  level_gain_3.connect(gain_level_3.gain);
+
+  // Connections between modules
+  gain_level_2.connect(gain_1);  // 2:audio -> 1:audio:sum
+  gain_level_3.connect(gain_1);  // 3:audio -> 1:audio:sum
+  constant_cv_6.connect(frequency_gain_2.gain);  // 6:audio -> 2:frequency:mod
+  constant_cv_6.connect(frequency_gain_3.gain);  // 6:audio -> 3:frequency:mod
+
+  const paramNodes = [frequency_constant_2, frequency_gain_2, detune_constant_2, detune_gain_2, level_constant_2, level_gain_2, frequency_constant_3, frequency_gain_3, detune_constant_3, detune_gain_3, level_constant_3, level_gain_3];
+
+  // Control handle for the game
+  const handle = {
+    masterOut: gain_1,
+    nodes,
+    keyboards,
+    sequencers,
+    routers,
+    cvs,
+    // start all sequencers (reset = true starts from step 0)
+    start(reset = false) {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      sequencers.forEach(seq => seq.start(reset));
+    },
+    // stop all sequencers and release all keyboard notes
+    stop() {
+      sequencers.forEach(seq => seq.stop());
+      keyboards.forEach(kb => kb.allNotesOff());
+    },
+    // stop and disconnect everything this sound created
+    destroy() {
+      if (destroyed) return;
+      handle.stop();
+      destroyed = true;
+      sequencers.forEach(seq => seq.destroy());
+      routers.forEach(r => r.destroy());
+      sources.forEach(src => { try { src.stop(); } catch (e) {} });
+      Object.values(nodes).forEach(m => Object.values(m).forEach(n => {
+        if (n && typeof n.disconnect === 'function') { try { n.disconnect(); } catch (e) {} }
+        else if (Array.isArray(n)) n.forEach(x => { try { x.disconnect(); } catch (e) {} });
+      }));
+      paramNodes.forEach(n => { try { n.disconnect(); } catch (e) {} });
+    }
+  };
+
+  // sequencers stay stopped unless the game asks for them to start right away
+  if (options.autoStart === true) {
+    sequencers.forEach(seq => seq.start(true));
+  }
+
+  return handle;
+}
 
 
     // ============================================================
@@ -154,6 +332,7 @@
     const bendVal = document.getElementById("bendVal");
     const keysEl = document.getElementById("keys");
     const routersEl = document.getElementById("routers");
+    const cvsEl = document.getElementById("cvs");
 
     function setStatus(msg, isError) {
       statusEl.textContent = msg;
@@ -180,11 +359,14 @@
             destination: masterGain,
             adsrWorkletUrl: "./Modular-AdsrNode.js"
           });
+          renderCVs();
           renderRouters();
+          const cvCount = (sound.cvs || []).length;
           setStatus(
             "Loaded: " +
             sound.sequencers.length + " sequencer(s), " +
             sound.keyboards.length + " keyboard(s), " +
+            cvCount + " CV(s), " +
             sound.routers.length + " router(s)."
           );
         } catch (err) {
@@ -194,6 +376,66 @@
         }
       }
       return sound;
+    }
+
+    function renderCVs() {
+      cvsEl.innerHTML = "";
+      const list = (sound && sound.cvs) ? sound.cvs : [];
+      if (!list.length) {
+        cvsEl.className = "muted";
+        cvsEl.textContent = "No CV modules in this patch.";
+        return;
+      }
+      cvsEl.className = "";
+      list.forEach((cv, idx) => {
+        const scale = Number(cv.scale) || 1;
+        const min = cv.bipolar ? -scale : 0;
+        const max = scale;
+        const step = scale <= 1 ? 0.01 : (scale <= 10 ? 0.1 : 1);
+        const startVal = typeof cv.getValue === "function" ? cv.getValue() : 0;
+
+        const box = document.createElement("div");
+        box.className = "router-box";
+
+        const row = document.createElement("div");
+        row.className = "row";
+
+        const label = document.createElement("label");
+        label.textContent = "CV " + (idx + 1) + " (" + min + ".." + max + ")";
+
+        const slider = document.createElement("input");
+        slider.type = "range";
+        slider.min = String(min);
+        slider.max = String(max);
+        slider.step = String(step);
+        slider.value = String(startVal);
+
+        const readout = document.createElement("span");
+        readout.style.minWidth = "72px";
+        readout.textContent = String(startVal);
+
+        slider.addEventListener("input", () => {
+          const v = parseFloat(slider.value);
+          cv.setValue(v);
+          readout.textContent = String(typeof cv.getValue === "function" ? cv.getValue() : v);
+        });
+
+        const zeroBtn = document.createElement("button");
+        zeroBtn.textContent = "0";
+        zeroBtn.addEventListener("click", () => {
+          cv.setValue(0);
+          const v = typeof cv.getValue === "function" ? cv.getValue() : 0;
+          slider.value = String(v);
+          readout.textContent = String(v);
+        });
+
+        label.appendChild(slider);
+        label.appendChild(readout);
+        row.appendChild(label);
+        row.appendChild(zeroBtn);
+        box.appendChild(row);
+        cvsEl.appendChild(box);
+      });
     }
 
     function renderRouters() {
@@ -321,6 +563,8 @@
       if (!sound) return;
       sound.destroy();
       sound = null;
+      cvsEl.className = "muted";
+      cvsEl.textContent = "Destroyed. Click Init Sound or Start to recreate.";
       routersEl.className = "muted";
       routersEl.textContent = "Destroyed. Click Init Sound or Start to recreate.";
       setStatus("Destroyed sound instance.");

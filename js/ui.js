@@ -309,6 +309,7 @@ function initializeWorkControls() {
   const workflowXWeights = {
     'keyboard': -1,
     'sequencer': -1,
+    'cv': -1,
     'adsr': -0.75,
     'router': 0,
     'oscillator': -0.5,

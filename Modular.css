@@ -994,3 +994,20 @@ canvas{
 .hidden {
   display: none !important;
 }
+
+/* CV: tiny constant CV source (scale pulldown + polarity toggle + Gain-width slider) */
+.module.cv-module .cv-controls-container {
+  justify-content: flex-start;  /* left-aligned like the Osc/Filter type pulldown */
+  gap: 6px;
+}
+.module.cv-module select.cv-scale {
+  width: 64px;
+  padding: 1px 3px;
+  text-align: center;
+}
+.module.cv-module button.cv-polarity {
+  font-family: 'Seven Seg', Arial, sans-serif;
+}
+.module.minimized.cv-module .cv-controls-container {
+  display: none;
+}

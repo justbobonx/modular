@@ -102,6 +102,7 @@ class MemoModule extends BaseModule {
 window.moduleTypes = [
   { type: 'keyboard', label: 'Keyboard', classConstructor: KeyboardModule, baseHue: 180 },
   { type: 'sequencer', label: 'Sequencer', classConstructor: SequencerModule, baseHue: 200 },
+  { type: 'cv', label: 'CV', classConstructor: CVModule, baseHue: 200, saturation: 22 },
   { type: 'adsr', label: 'ADSR', classConstructor: ADSRModule, baseHue: 220 },
   { type: 'router', label: 'Router', classConstructor: RouterModule, baseHue: 245 },
   { type: 'oscillator', label: 'Oscillator', classConstructor: OscillatorModule, baseHue: 40 },
