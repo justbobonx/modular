@@ -480,6 +480,16 @@ function exportSound() {
         line(I + 'const ' + n + ' = audioCtx.createGain();');
         line(I + n + '.gain.value = 0;');
         emitParameterNodes(module, serialized);
+        // +1 IN: hidden constant 1 into the Gain input, only while on and no unmuted audio cable is patched in
+        const dcPatched = exportConnections.some(c => c.destination === id + ':audio:sum');
+        if (serialized.dcInput === true && !dcPatched) {
+          const dc = 'gain_dc_' + id;
+          line(I + 'const ' + dc + ' = audioCtx.createConstantSource();  // +1 IN');
+          line(I + dc + '.offset.value = 1;');
+          line(I + dc + '.connect(' + n + ');');
+          line(I + dc + '.start();');
+          line(I + 'sources.push(' + dc + ');');
+        }
         line(I + 'nodes[' + id + "] = { type: 'gain', node: " + n + ' };');
         break;
       }

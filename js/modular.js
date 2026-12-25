@@ -83,6 +83,10 @@ function deleteModule(id) {
   for (const [sourceId, destinations] of connections.entries()) {
     const sourceModuleId = parseInt(sourceId.split(':')[0]);
     if (sourceModuleId === id) {
+      // the modules this deleted module fed lose those inputs
+      destinations.forEach(dest => {
+        modulesToUpdate.add(parseInt(dest.split(':')[0]));
+      });
       connections.delete(sourceId);
     } else {
       const filteredDestinations = destinations.filter(dest => !dest.startsWith(`${id}:`));

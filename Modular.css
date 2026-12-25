@@ -502,6 +502,27 @@ button.minAll:hover {
   color: #66ff66;
   text-shadow: 0px 0px 3px #77ff77cc;
 }
+/* Gain controls row: gain range pulldown + +1 IN toggle (Keyboard MIDI button style) */
+.module .gain-controls-container {
+  justify-content: flex-start;  /* left-aligned like the Osc/Filter type pulldown */
+  gap: 6px;
+}
+.module select.gain-range {
+  width: 92px;
+}
+button.dc-toggle {
+  width: auto;
+  padding: 2px 6px;
+  margin-left: 0;
+  white-space: nowrap;
+}
+button.dc-toggle:disabled,
+button.dc-toggle:disabled:hover {
+  color: #444444;
+  border-color: #3a3a3a;
+  background-color: #1c1c1c;
+  cursor: default;
+}
 button.cut {
   background-color: #555555;
 }

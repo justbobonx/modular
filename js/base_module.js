@@ -718,6 +718,12 @@ class BaseModule {
         modulesToUpdate.add(sourceModuleId);
       }
     }
+    // muting/unmuting an output also changes what its destination modules receive
+    if (muteId.endsWith(':out')) {
+      (connections.get(muteId.slice(0, -4)) || []).forEach(dest => {
+        modulesToUpdate.add(parseInt(dest.split(':')[0]));
+      });
+    }
     modulesToUpdate.forEach(modId => updateModule(modId.toString()));
 
     redrawConnectionLines();
