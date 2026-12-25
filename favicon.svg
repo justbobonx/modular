@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#181c24" stroke="#3c4658" stroke-width="3"/>
+  <!-- Left & right connector dashes + jack dots -->
+  <line x1="6" y1="32" x2="15" y2="32" stroke="#5cc8ff" stroke-width="6" stroke-linecap="round"/>
+  <line x1="49" y1="32" x2="58" y2="32" stroke="#5cc8ff" stroke-width="6" stroke-linecap="round"/>
+  <!-- Bold geometric M -->
+  <path d="M19 46 V18 L32 34 L45 18 V46" fill="none" stroke="#f0f4fa" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

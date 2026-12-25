@@ -152,6 +152,8 @@ function shareWork() {
   const shareUrl = `${window.location.origin}${window.location.pathname}?work=${encodedWork}`;
   
   navigator.clipboard.writeText(shareUrl).then(() => {
+    const shareButton = document.getElementById('shareButton');
+    if (!shareButton) return;
     const oLabel = shareButton.innerHTML;
     shareButton.innerHTML = 'Shared Link Copied to Clipboard';
     shareButton.classList.add('copied');
